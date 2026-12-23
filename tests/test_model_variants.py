@@ -22,9 +22,16 @@ class ModelConfigTests(unittest.TestCase):
         self.assertEqual(ModelConfig.from_checkpoint({"model_config": config.to_dict()}), config)
 
     def test_invalid_config(self) -> None:
-        for kwargs in ({"name": "unknown"}, {"size": "x"}, {"name": "p2_segmentation"}):
+        for kwargs in ({"name": "unknown"}, {"size": "z"}, {"name": "p2_segmentation"}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 ModelConfig(**kwargs)
+
+    def test_all_yolo11_sizes(self) -> None:
+        for size in ("n", "s", "m", "l", "x"):
+            with self.subTest(size=size):
+                config = ModelConfig(name="classifier_transfer", size=size, p2_detection=True)
+                self.assertEqual(config.size, size)
+                self.assertEqual(ModelConfig.from_checkpoint({"model_config": config.to_dict()}), config)
 
     def test_factory(self) -> None:
         constructor: Mock = Mock(return_value=object())

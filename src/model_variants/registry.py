@@ -15,7 +15,7 @@ MODEL_REGISTRY: dict[str, type[DDishYOLO]] = {
     "p2_segmentation": P2SegmentationYOLO,
 }
 MODEL_NAMES: tuple[str, ...] = tuple(MODEL_REGISTRY)
-MODEL_SIZES: tuple[str, ...] = ("n", "s")
+MODEL_SIZES: tuple[str, ...] = ("n", "s", "m", "l", "x")
 
 
 @dataclass(frozen=True, slots=True)
