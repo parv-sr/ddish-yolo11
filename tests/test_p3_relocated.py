@@ -49,6 +49,36 @@ class P3RelocationTests(unittest.TestCase):
         self.assertIsNotNone(x.grad)
         self.assertTrue(torch.isfinite(x.grad).all())
 
+    def test_checkpoint_transfer_accepts_implicit_bn_tracking_buffers(self):
+        class Dummy(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.shared = nn.Sequential(*[nn.Identity() for _ in range(11)])
+                self.other = nn.Linear(2, 2)
+                self.p3_sppf = nn.BatchNorm2d(2)
+                self.p3_attention = nn.BatchNorm2d(2)
+
+        model = Dummy()
+        new_keys = {
+            key for key in model.state_dict()
+            if key.startswith(("p3_sppf.", "p3_attention."))
+        }
+        self.assertTrue(any(key.endswith(".num_batches_tracked") for key in new_keys))
+        source = {
+            key: value.clone()
+            for key, value in model.state_dict().items()
+            if key not in new_keys
+        }
+        source["shared.9.cv1.weight"] = torch.ones(1)
+        source["shared.10.cv1.weight"] = torch.ones(1)
+        # The new BN counters are omitted without being reported missing.
+        load_from_classifier_transfer(model, source)
+
+        broken = dict(source)
+        broken.pop("other.weight")
+        with self.assertRaises(RuntimeError):
+            load_from_classifier_transfer(model, broken)
+
     def test_checkpoint_transfer_only_drops_old_p5_and_adds_new_p3(self):
         class Dummy(nn.Module):
             def __init__(self):
