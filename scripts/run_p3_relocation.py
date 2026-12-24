@@ -119,9 +119,15 @@ def main() -> None:
             else:
                 complete = False
                 resume = False
-                if not args.dry_run and not args.smoke_only and folder.exists():
+                # src.train creates its directory before loading warm-start weights.
+                # An interrupted/failed load can therefore leave an empty directory.
+                # Reuse only truly empty directories; never overwrite partial outputs.
+                if (
+                    not args.dry_run and not args.smoke_only
+                    and folder.exists() and any(folder.iterdir())
+                ):
                     parser.error(
-                        f"{folder} already exists without a resumable checkpoint. "
+                        f"{folder} contains files without a resumable checkpoint. "
                         "Inspect it or use a different --run-root."
                     )
             steps = commands(size, arm, source_paths[size], folder,
