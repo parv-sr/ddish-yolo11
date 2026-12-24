@@ -78,7 +78,14 @@ def load_from_classifier_transfer(
         raise ValueError("Unexpected checkpoint architecture; cannot verify relocation")
 
     missing, unexpected = model.load_state_dict(baseline_state, strict=False)
-    if set(missing) != expected_missing or set(unexpected) != expected_extra:
+    # PyTorch initializes missing BatchNorm num_batches_tracked buffers itself.
+    # Unlike parameters and running statistics, these are not returned in
+    # load_state_dict(..., strict=False). Keep every other key check strict.
+    implicit_bn_counters = {
+        key for key in expected_missing if key.endswith(".num_batches_tracked")
+    }
+    allowed_missing = expected_missing - implicit_bn_counters
+    if set(missing) != allowed_missing or set(unexpected) != expected_extra:
         raise RuntimeError(
             f"Unexpected warm-start differences: missing={missing}, "
             f"unexpected={unexpected}"
