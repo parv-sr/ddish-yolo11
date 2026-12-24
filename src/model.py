@@ -253,6 +253,10 @@ class DDishYOLO(nn.Module):
 
         self.train()
 
+    def refine_p3(self, feature: Tensor) -> Tensor:
+        """Optional P3 neck refinement; baseline leaves features unchanged."""
+        return feature
+
     def extract_features(
         self,
         images: Tensor,
@@ -286,6 +290,9 @@ class DDishYOLO(nn.Module):
                 ]
 
             x = layer(layer_input)
+
+            if layer.i == self.feature_indices[0]:
+                x = self.refine_p3(x)
 
             if layer.i in self.save:
                 cached[layer.i] = x

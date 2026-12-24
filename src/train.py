@@ -37,6 +37,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--resume", action="store_true")
     parser.add_argument(
+        "--init-weights", type=Path, default=None,
+        help="Warm-start model tensors from an existing best.pt; reset optimizer and schedule.",
+    )
+    parser.add_argument(
         "--split",
         choices=["source", "random"],
         default="source",
@@ -139,6 +143,9 @@ def run_epoch(model: torch.nn.Module, criterion: DDishLoss, loader: DataLoader, 
 def main() -> None:
     args = parse_args()
 
+    if args.resume and args.init_weights is not None:
+        raise ValueError("--resume and --init-weights are mutually exclusive")
+
     if args.epochs < 1 or args.batch_size < 1:
         raise ValueError("Epochs and batch size must be positive")
 
@@ -225,6 +232,42 @@ def main() -> None:
 
     start_epoch = 1
     best_val = float("inf")
+    init_source: str | None = None
+
+    if args.init_weights is not None:
+        source = torch.load(args.init_weights, map_location="cpu", weights_only=True)
+        source_config = ModelConfig.from_checkpoint(source)
+        if (
+            source_config.name != "classifier_transfer"
+            or source_config.size != config.size
+            or not source_config.p2_detection
+            or config.name not in ("classifier_transfer", "p3_relocated")
+            or not config.p2_detection
+        ):
+            raise ValueError(
+                f"Incompatible warm-start: source={source_config}, target={config}; "
+                "expected same-size classifier_transfer P2 checkpoint"
+            )
+        if (
+            source.get("split") != args.split
+            or source.get("split_ids") != split_ids
+        ):
+            raise ValueError("Warm-start checkpoint has different validation split")
+
+        if config.name == "p3_relocated":
+            from src.model_variants.p3_relocated import load_from_classifier_transfer
+            load_from_classifier_transfer(model, source["model"])
+        else:
+            model.load_state_dict(source["model"], strict=True)
+
+        init_source = str(args.init_weights.resolve())
+        print(f"Warm-started from {init_source}; optimizer and schedule reset")
+        # Same shuffle and augmentation randomness for matched baseline/refinement arms.
+        random.seed(42)
+        np.random.seed(42)
+        torch.manual_seed(42)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(42)
 
     if args.resume:
         checkpoint = torch.load(
@@ -264,6 +307,7 @@ def main() -> None:
 
         start_epoch = checkpoint["epoch"] + 1
         best_val = checkpoint["best_val"]
+        init_source = checkpoint.get("init_weights")
 
         print(f"Resuming from epoch {start_epoch}")
 
@@ -335,6 +379,7 @@ def main() -> None:
             "p2_detection" : args.p2_detection,
             "variant": config.size,
             "model_config": config.to_dict(),
+            "init_weights": init_source,
             "signal_classes": [
                 "fusion(Her2+Chr17)",
                 "pink(Chr17)",

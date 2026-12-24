@@ -110,6 +110,16 @@ def main() -> None:
 
         print(f"{name}: gradients OK")
 
+    if config.name == "p3_relocated":
+        # The relocated SPPF and attention blocks must participate in backprop.
+        for name in ("p3_sppf", "p3_attention"):
+            module = getattr(model, name)
+            grads = [p.grad for p in module.parameters()]
+            assert grads and all(g is not None and torch.isfinite(g).all() for g in grads), (
+                f"Missing or invalid gradients for {name}"
+            )
+            print(f"{name}: gradients OK")
+
     torch.nn.utils.clip_grad_norm_(
         model.parameters(), max_norm=10.0
     )
