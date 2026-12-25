@@ -17,6 +17,8 @@ import yaml
 from PIL import Image
 from torch.utils.data import Dataset
 
+from src.augment import transform_boxes
+
 FOLD_NAMES = ("50217_SK", "502452_SJ", "502459_SJ", "6291_SJ", "6888_SJ")
 CLASS_NAMES = (
     "HER2_cluster3", "HER2_cluster6", "HER2_cluster12",
@@ -150,11 +152,14 @@ def select_partition(
 class NucleusCropDataset(Dataset):
     """RGB letterbox to a fixed square; remap normalized boxes to padded pixels."""
 
-    def __init__(self, records: list[Record], image_size: int = 256) -> None:
+    def __init__(
+        self, records: list[Record], image_size: int = 256, augment: bool = False
+    ) -> None:
         if image_size < 32 or image_size % 32:
             raise ValueError("YOLO image_size must be >=32 and divisible by 32")
         self.records = list(records)
         self.image_size = image_size
+        self.augment = augment
 
     def __len__(self) -> int:
         return len(self.records)
@@ -183,9 +188,22 @@ class NucleusCropDataset(Dataset):
              h * new_height / self.image_size)
             for x, y, w, h in record.boxes
         ]
+        signal_boxes = torch.tensor(boxes, dtype=torch.float32).reshape(-1, 4)
+        if self.augment:
+            # Same color-preserving dihedral augmentations as the legacy
+            # D-DISH training protocol; transform boxes and image together.
+            k = int(torch.randint(0, 4, ()).item())
+            flip = bool(torch.randint(0, 2, ()).item())
+            if flip:
+                image = torch.flip(image, (-1,))
+            if k:
+                image = torch.rot90(image, k=k, dims=(-2, -1))
+            signal_boxes = transform_boxes(
+                signal_boxes, quarter_turns=k, horizontal_flip=flip,
+            )
         return {
-            "image": image,
-            "signal_boxes": torch.tensor(boxes, dtype=torch.float32).reshape(-1, 4),
+            "image": image.contiguous(),
+            "signal_boxes": signal_boxes,
             "signal_classes": torch.tensor(record.classes, dtype=torch.long),
             "path": str(record.image),
             "fold": record.fold,
