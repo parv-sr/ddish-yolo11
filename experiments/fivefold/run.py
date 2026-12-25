@@ -45,7 +45,7 @@ from src.losses import HeadAdapter, prepare_targets
 
 def loader(records: list, args: argparse.Namespace, shuffle: bool) -> DataLoader:
     return DataLoader(
-        NucleusCropDataset(records, image_size=args.imgsz),
+        NucleusCropDataset(records, image_size=args.imgsz, augment=shuffle),
         batch_size=args.batch_size if shuffle else args.eval_batch_size,
         shuffle=shuffle, num_workers=args.workers,
         collate_fn=collate_crops, pin_memory=torch.cuda.is_available(),
@@ -258,7 +258,7 @@ def process_fold(fold: str, folds: dict, args, device) -> None:
     )
     if args.smoke_only:
         from torch.utils.data import Subset
-        sample = Subset(NucleusCropDataset(train, image_size=args.imgsz), range(min(2, len(train))))
+        sample = Subset(NucleusCropDataset(train, image_size=args.imgsz, augment=True), range(min(2, len(train))))
         batches = DataLoader(sample, batch_size=min(2, len(train)), collate_fn=collate_crops)
         train_loss = detection_epoch(model, criterion, batches, device, optimizer)
         print(f"Smoke optimizer step OK: detection loss {train_loss:.4f}", flush=True)
