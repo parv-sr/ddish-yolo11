@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+from contextlib import nullcontext
 import hashlib
 import json
 import random
@@ -53,7 +54,7 @@ def loader(records: list, args: argparse.Namespace, shuffle: bool) -> DataLoader
     )
 
 
-def detection_epoch(model, criterion, data_loader, device, optimizer=None) -> float:
+def detection_epoch(model, criterion, data_loader, device, optimizer=None, *, amp_bf16: bool = False) -> float:
     training = optimizer is not None
     model.train(training)
     if not training:
@@ -66,9 +67,16 @@ def detection_epoch(model, criterion, data_loader, device, optimizer=None) -> fl
             target = prepare_targets(batch["targets"], "signals", device)
             if training:
                 optimizer.zero_grad(set_to_none=True)
-            predictions = signal_forward(model, images)
-            losses, _ = criterion(predictions, target)
-            loss = losses.sum()
+            # BF16 autocast is opt-in: never change the precision of an
+            # already-running fold without explicitly starting a new protocol.
+            context = (
+                torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+                if amp_bf16 else nullcontext()
+            )
+            with context:
+                predictions = signal_forward(model, images)
+                losses, _ = criterion(predictions, target)
+                loss = losses.sum()
             if not torch.isfinite(loss).item():
                 raise RuntimeError("Non-finite detection loss")
             if training:
@@ -191,8 +199,17 @@ def atomic_checkpoint(obj: dict, path: Path) -> None:
     tmp.replace(path)
 
 
-def checkpoint_meta(args, fold: str, fingerprint: str) -> dict:
+def performance_options(args) -> dict[str, bool]:
     return {
+        "amp_bf16": bool(args.amp_bf16),
+        "fused_adamw": bool(args.fused_adamw),
+        "cudnn_benchmark": bool(args.cudnn_benchmark),
+        "tf32": bool(args.tf32),
+    }
+
+
+def checkpoint_meta(args, fold: str, fingerprint: str) -> dict:
+    result = {
         "schema": MODEL_SCHEMA,
         "fold": fold,
         "dataset_root": str(args.dataset_root.resolve()),
@@ -207,6 +224,12 @@ def checkpoint_meta(args, fold: str, fingerprint: str) -> dict:
         "val_fraction": args.val_fraction,
         "init_source": "official_yolo11l_seg_and_detect_pretrained",
     }
+    # Backward compatible with existing Experiment 10 checkpoints, which
+    # predate these opt-in options. Absent means all options are disabled.
+    opts = performance_options(args)
+    if any(opts.values()):
+        result["performance_options"] = opts
+    return result
 
 
 def verify_resume(checkpoint: dict, meta: dict) -> None:
@@ -216,6 +239,22 @@ def verify_resume(checkpoint: dict, meta: dict) -> None:
                 f"Checkpoint protocol mismatch in {key}: "
                 f"{checkpoint.get(key)!r} != {expected!r}"
             )
+    defaults = dict.fromkeys(
+        ("amp_bf16", "fused_adamw", "cudnn_benchmark", "tf32"), False
+    )
+    if checkpoint.get("performance_options", defaults) != meta.get("performance_options", defaults):
+        raise RuntimeError("Cannot change mixed precision, fused optimizer or CUDA settings when resuming")
+
+
+def current_rss_mib() -> float | None:
+    """Physical RAM used by this process (not the entire DataLoader family)."""
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return round(int(line.split()[1]) / 1024, 1)
+    except OSError:
+        return None
+    return None
 
 
 def process_fold(fold: str, folds: dict, args, device) -> None:
@@ -252,6 +291,7 @@ def process_fold(fold: str, folds: dict, args, device) -> None:
     optimizer = torch.optim.AdamW(
         (p for p in model.parameters() if p.requires_grad),
         lr=args.lr, weight_decay=1e-4,
+        fused=True if args.fused_adamw else None,
     )
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=args.epochs, eta_min=args.lr * 0.1,
@@ -260,7 +300,7 @@ def process_fold(fold: str, folds: dict, args, device) -> None:
         from torch.utils.data import Subset
         sample = Subset(NucleusCropDataset(train, image_size=args.imgsz, augment=True), range(min(2, len(train))))
         batches = DataLoader(sample, batch_size=min(2, len(train)), collate_fn=collate_crops)
-        train_loss = detection_epoch(model, criterion, batches, device, optimizer)
+        train_loss = detection_epoch(model, criterion, batches, device, optimizer, amp_bf16=args.amp_bf16)
         print(f"Smoke optimizer step OK: detection loss {train_loss:.4f}", flush=True)
         return
 
@@ -292,13 +332,35 @@ def process_fold(fold: str, folds: dict, args, device) -> None:
 
     train_loader = loader(train, args, shuffle=True)
     val_loader = loader(validation, args, shuffle=False)
+    profile_path = folder / "performance.csv"
+    if args.profile and (start == 1 or not profile_path.is_file()):
+        with profile_path.open("w", newline="") as f:
+            csv.writer(f).writerow([
+                "epoch", "train_seconds", "val_seconds", "checkpoint_seconds",
+                "rss_mib", "cuda_peak_allocated_mib", "cuda_peak_reserved_mib",
+            ])
     for epoch in range(start, args.epochs + 1):
+        if args.profile and device.type == "cuda":
+            torch.cuda.synchronize(device)
+            torch.cuda.reset_peak_memory_stats(device)
         began = time.perf_counter()
         lr = optimizer.param_groups[0]["lr"]
-        train_loss = detection_epoch(model, criterion, train_loader, device, optimizer)
-        val_loss = detection_epoch(model, criterion, val_loader, device)
+        train_loss = detection_epoch(
+            model, criterion, train_loader, device, optimizer,
+            amp_bf16=args.amp_bf16,
+        )
+        if args.profile and device.type == "cuda":
+            torch.cuda.synchronize(device)
+        train_end = time.perf_counter()
+        val_loss = detection_epoch(
+            model, criterion, val_loader, device,
+            amp_bf16=args.amp_bf16,
+        )
+        if args.profile and device.type == "cuda":
+            torch.cuda.synchronize(device)
+        val_end = time.perf_counter()
         scheduler.step()
-        elapsed = time.perf_counter() - began
+        elapsed = val_end - began
         print(
             f"{fold} epoch {epoch:03d}/{args.epochs} "
             f"train_det={train_loss:.4f} val_det={val_loss:.4f} "
@@ -318,6 +380,26 @@ def process_fold(fold: str, folds: dict, args, device) -> None:
         atomic_checkpoint(state, last_path)
         if improved:
             atomic_checkpoint(state, best_path)
+        if args.profile:
+            checkpoint_end = time.perf_counter()
+            if device.type == "cuda":
+                gpu_alloc = round(torch.cuda.max_memory_allocated(device) / 1048576, 1)
+                gpu_reserved = round(torch.cuda.max_memory_reserved(device) / 1048576, 1)
+            else:
+                gpu_alloc = gpu_reserved = None
+            profile_data = (
+                epoch, round(train_end - began, 2),
+                round(val_end - train_end, 2), round(checkpoint_end - val_end, 2),
+                current_rss_mib(), gpu_alloc, gpu_reserved,
+            )
+            with profile_path.open("a", newline="") as f:
+                csv.writer(f).writerow(profile_data)
+            print(
+                f"  PROFILE: train={profile_data[1]}s val={profile_data[2]}s "
+                f"save={profile_data[3]}s RSS={profile_data[4]}MiB "
+                f"CUDA peak={profile_data[5]}MiB reserved={profile_data[6]}MiB",
+                flush=True,
+            )
 
     if not best_path.is_file():
         raise RuntimeError(f"Missing best checkpoint for fold {fold}")
@@ -373,6 +455,11 @@ def main() -> None:
     p.add_argument("--nms-iou", type=float, default=0.7)
     p.add_argument("--max-det", type=int, default=300)
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--fused-adamw", action="store_true", help="Opt-in CUDA fused AdamW (new runs only)")
+    p.add_argument("--amp-bf16", action="store_true", help="Opt-in CUDA BF16 autocast (new runs only)")
+    p.add_argument("--cudnn-benchmark", action="store_true", help="Opt-in cuDNN algorithm tuning for fixed 256px images")
+    p.add_argument("--tf32", action="store_true", help="Opt-in TensorFloat-32 matmul kernels")
+    p.add_argument("--profile", action="store_true", help="Log per-epoch train/val/save times and memory")
     p.add_argument("--prepare-only", action="store_true")
     p.add_argument("--smoke-only", action="store_true")
     args = p.parse_args()
@@ -386,7 +473,19 @@ def main() -> None:
     args.run_root = args.run_root.expanduser().resolve()
     folds = read_folds(args.dataset_root)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"Model unified YOLO11l, six-class detection-only; device={device}", flush=True)
+    if (args.fused_adamw or args.amp_bf16 or args.tf32) and device.type != "cuda":
+        p.error("--fused-adamw, --amp-bf16 and --tf32 require CUDA")
+    if args.amp_bf16 and not torch.cuda.is_bf16_supported():
+        p.error("--amp-bf16 requires a BF16-capable NVIDIA GPU")
+    torch.backends.cudnn.benchmark = bool(args.cudnn_benchmark)
+    if args.tf32:
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+    print(
+        f"Model unified YOLO11l, six-class detection-only; device={device}; "
+        f"performance_options={performance_options(args)}; profile={args.profile}",
+        flush=True,
+    )
     for fold in args.folds:
         process_fold(fold, folds, args, device)
     if not (args.prepare_only or args.smoke_only):
