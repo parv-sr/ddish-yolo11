@@ -110,9 +110,14 @@ def main() -> None:
 
         print(f"{name}: gradients OK")
 
-    if config.name == "p3_relocated":
-        # The relocated SPPF and attention blocks must participate in backprop.
-        for name in ("p3_sppf", "p3_attention"):
+    if config.name in ("p3_relocated", "p3_attention"):
+        # New high-resolution modules must receive trainable gradients.
+        new_modules = (
+            ("p3_sppf", "p3_attention")
+            if config.name == "p3_relocated"
+            else ("p3_attention",)
+        )
+        for name in new_modules:
             module = getattr(model, name)
             grads = [p.grad for p in module.parameters()]
             assert grads and all(g is not None and torch.isfinite(g).all() for g in grads), (
