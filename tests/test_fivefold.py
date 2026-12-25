@@ -15,7 +15,7 @@ from experiments.fivefold.data import (
     select_partition, collate_crops,
 )
 from experiments.fivefold.model import adapt_signal_head
-from experiments.fivefold.run import checkpoint_meta, verify_resume
+from experiments.fivefold.run import checkpoint_meta, verify_resume, performance_options
 
 
 class FoldDatasetTests(unittest.TestCase):
@@ -110,6 +110,36 @@ class SixClassHeadTests(unittest.TestCase):
         bad = {**meta, "fold": FOLD_NAMES[1]}
         with self.assertRaises(RuntimeError):
             verify_resume(bad, meta)
+
+    def test_optional_fused_and_amp_protocol_is_resume_safe(self):
+        class Args:
+            dataset_root = Path("/data1/dataset")
+            imgsz = 256
+            epochs = 50
+            batch_size = 8
+            lr = 1e-4
+            seed = 42
+            val_fraction = 0.1
+            amp_bf16 = False
+            fused_adamw = False
+            cudnn_benchmark = False
+            tf32 = False
+
+        args = Args()
+        original = checkpoint_meta(args, FOLD_NAMES[0], "hash")
+        self.assertNotIn("performance_options", original)
+        verify_resume(dict(original), original)  # Existing old checkpoints.
+        self.assertFalse(any(performance_options(args).values()))
+
+        args.fused_adamw = True
+        fast = checkpoint_meta(args, FOLD_NAMES[0], "hash")
+        self.assertTrue(fast["performance_options"]["fused_adamw"])
+        verify_resume(dict(fast), fast)
+
+        with self.assertRaises(RuntimeError):
+            verify_resume(dict(original), fast)
+        with self.assertRaises(RuntimeError):
+            verify_resume(dict(fast), original)
 
 
 if __name__ == "__main__":
