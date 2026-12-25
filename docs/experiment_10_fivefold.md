@@ -18,7 +18,7 @@ Each folder has `images/*.png`, `labels/*.txt` (YOLO normalized xywh detection b
 | 4 | pink(Chr17) |
 | 5 | black(Her2) |
 
-The input images are RGB nucleus crops of **variable spatial sizes and aspect ratios**, not the original 256x256 patches. We letterbox to 256x256, preserve aspect ratio and correctly transform all normalized boxes; empty label files are genuine background-only examples.
+The input images are RGB nucleus crops of **variable spatial sizes and aspect ratios**, not the original 256x256 patches. We letterbox to 256x256, preserve aspect ratio and correctly transform all normalized boxes; empty label files are genuine background-only examples. Training-only horizontal flips and 90-degree rotations reuse the original D-DISH geometric augmentation; validation and test crops are unaugmented.
 
 **No nucleus ground-truth masks exist** in these labels. We use the existing unified `ClassifierTransferYOLO` backbone/neck, original P2 signal detection branch, and pretrained detection classifier trunk with a *new six-class output*. The nucleus segmentation branch remains in the architecture but is frozen and not trained or evaluated, rather than fabricating mask targets. This is a six-class signal detection evaluation, **not nucleus segmentation**.
 
