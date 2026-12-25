@@ -201,10 +201,10 @@ def atomic_checkpoint(obj: dict, path: Path) -> None:
 
 def performance_options(args) -> dict[str, bool]:
     return {
-        "amp_bf16": bool(args.amp_bf16),
-        "fused_adamw": bool(args.fused_adamw),
-        "cudnn_benchmark": bool(args.cudnn_benchmark),
-        "tf32": bool(args.tf32),
+        "amp_bf16": bool(getattr(args, "amp_bf16", False)),
+        "fused_adamw": bool(getattr(args, "fused_adamw", False)),
+        "cudnn_benchmark": bool(getattr(args, "cudnn_benchmark", False)),
+        "tf32": bool(getattr(args, "tf32", False)),
     }
 
 
