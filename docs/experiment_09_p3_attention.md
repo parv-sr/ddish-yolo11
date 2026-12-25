@@ -16,7 +16,8 @@ Four sequential runs: YOLO11s control, YOLO11s + P3, YOLO11l control, YOLO11l + 
 Each starts fresh from official YOLO11 pretrained checkpoint weights.
 - Original 900 images; no new data under `data/raw`.
 - Seed 42, legacy **random 720/180 split** for experimental continuity, not an independent leakage-safe specimen holdout.
-- 50 epochs; AdamW + cosine schedule, LR 1e-4; geometric augmentations; P2 detection.
+- **200 maximum epochs**, with **early stopping on total validation loss** (segmentation + detection), patience **30 consecutive epochs**, minimum absolute improvement **0.001**. Best checkpoint is still selected by validation loss. Both arms use identical stopping settings; each arm may stop at a different epoch.
+- AdamW + cosine schedule (200-epoch budget), LR 1e-4; geometric augmentations; P2 detection.
 - **Batch size 2 in all four arms** for RTX A4500 memory; do not compare these as an exact like-for-like reproduction of prior batch-size-8 experiments. Compare against the new matched control for the same size.
 - Each evaluation uses best.pt with batch size 1, conf 0.001, fixed conf 0.25, IoU 0.70, max_det 300.
 - Increased `max_time_img` allowance in postprocess to avoid premature NMS termination in AP sweeps. Watch output for any remaining `NMS time limit` warnings.
@@ -37,7 +38,9 @@ If only the small model is desired initially:
 uv run --no-sync python -m scripts.run_p3_attention --sizes s
 ```
 To run only the modified branch (less controlled), use `--arms p3_attention`.
-After interruption: `--resume`.
+After interruption: `--resume`. The runner recognizes an early-stopped checkpoint as complete and automatically evaluates `best.pt`; it never resumes training a run that already stopped. You can override `--early-stop-patience` or `--early-stop-min-delta` for a **new** matched experiment.
+
+**Existing sessions are unaffected:** Pulling this commit does not modify a currently running Python process. In particular, an existing 50-epoch run is not upgraded to 200 epochs by pulling and resuming: its saved cosine schedule and early-stopping protocol are different, so the runner rejects mismatched resumes. Start a separate `--run-root` for the new 200-epoch protocol and keep old results intact.
 To preview commands: `--dry-run`.
 
 Outputs:
