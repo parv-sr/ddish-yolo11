@@ -70,9 +70,21 @@ class FreshPretrainedRunnerTests(unittest.TestCase):
         for size in SIZES:
             control = commands(size, "control", Path("runs/control"))
             attention = commands(size, "p3_attention", Path("runs/attention"))
-            for flag in ("--epochs", "--batch-size", "--lr", "--split"):
+            for flag in (
+                "--epochs", "--batch-size", "--lr", "--split",
+                "--early-stop-patience", "--early-stop-min-delta",
+            ):
                 a, b = control["train"], attention["train"]
                 self.assertEqual(a[a.index(flag) + 1], b[b.index(flag) + 1])
+            self.assertEqual(
+                attention["train"][attention["train"].index("--epochs") + 1], "200"
+            )
+            self.assertEqual(
+                attention["train"][attention["train"].index("--early-stop-patience") + 1], "30"
+            )
+            self.assertEqual(
+                attention["train"][attention["train"].index("--early-stop-min-delta") + 1], "0.001"
+            )
             for arm in (control, attention):
                 train = arm["train"]
                 self.assertNotIn("--init-weights", train)
