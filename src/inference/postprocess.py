@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from typing import Mapping
 
 import torch
+# Preload torchvision before Ultralytics NMS: supported versions can then use
+# its compiled CPU/CUDA kernels for dense candidate sets rather than the
+# slower torch-native fallback. This does not alter NMS thresholds or output.
+import torchvision
 from ultralytics.utils.ops import process_mask
 
 # AP sweeps at conf=0.001 can exceed Ultralytics' default 2.05s NMS limit.
