@@ -6,6 +6,10 @@ from typing import Mapping
 import torch
 from ultralytics.utils.ops import process_mask
 
+# AP sweeps at conf=0.001 can exceed Ultralytics' default 2.05s NMS limit.
+# Raise the time allowance rather than silently dropping detections.
+EVAL_NMS_MAX_TIME_IMG = 20.0
+
 try:
     from ultralytics.utils.nms import non_max_suppression
 except ImportError:
@@ -74,6 +78,7 @@ def decode_batch(
         nc=1,
         max_det=max_det,
         agnostic=False,
+        max_time_img=EVAL_NMS_MAX_TIME_IMG,
     )
 
     signal_rows = non_max_suppression(
@@ -83,6 +88,7 @@ def decode_batch(
         nc=3,
         max_det=max_det,
         agnostic=False,
+        max_time_img=EVAL_NMS_MAX_TIME_IMG,
     )
 
     decoded: list[PatchPredictions] = []
