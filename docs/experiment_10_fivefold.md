@@ -58,6 +58,53 @@ uv run --no-sync python -m experiments.fivefold.run --resume \
 
 Run a particular fold by adding `--folds 502452_SJ`. If GPU memory is insufficient, stop before completing the experiment and restart all five in a new `--run-root` with a uniformly smaller `--batch-size` (e.g. `4`). Do not change batch size midway: the resume guard rejects inconsistent protocols.
 
+## Performance investigation and opt-in CUDA acceleration
+
+**Keep the current running job untouched.** Editing the code on disk does not
+change the already-running Python process. If a run is paused, use
+`--resume --profile` with unchanged training options to obtain a per-epoch
+`performance.csv`. Profiling is compatible with old Experiment 10 checkpoints.
+
+```bash
+# In a second SSH terminal while training runs:
+nvidia-smi
+nvidia-smi --query-compute-apps=pid,process_name,used_gpu_memory --format=csv
+ps -u "$USER" -o pid,ppid,%cpu,%mem,rss,etime,stat,cmd --sort=-%cpu | head -20
+free -h
+vmstat 1 5
+```
+
+The separate, explicitly opt-in speed switches are:
+- `--fused-adamw`: CUDA fused AdamW optimizer (rather than default foreach).
+- `--amp-bf16`: mixed-precision BF16 convolution/linear kernels, provided the
+  NVIDIA GPU supports BF16; no FP16 GradScaler is used.
+- `--cudnn-benchmark`: let cuDNN choose the best conv algorithm for fixed 256px inputs.
+- `--tf32`: allow TensorFloat-32 fast matmul kernels.
+- `--profile`: separate train/validation/checkpoint times and log CPU/GPU memory.
+
+**Do not silently enable these midway through a fold or between folds.** The
+optimizer and numerical precision change the training protocol, so checkpoint
+metadata refuses an incompatible resume. For a *fresh* accelerated five-fold
+study, use a **different** run root consistently for every fold:
+
+```bash
+uv run --no-sync python -m experiments.fivefold.run \
+  --run-root runs/experiment_10_fivefold_yolo11l_accelerated \
+  --fused-adamw --amp-bf16 --cudnn-benchmark --tf32 --profile \
+  --folds 50217_SK --smoke-only
+
+uv run --no-sync python -m experiments.fivefold.run \
+  --run-root runs/experiment_10_fivefold_yolo11l_accelerated \
+  --fused-adamw --amp-bf16 --cudnn-benchmark --tf32 --profile
+```
+
+Changes to these numerical settings require empirical verification of
+convergence and per-class AP. Lower epoch time is not guaranteed if the
+bottleneck is the CPU image pipeline, file I/O, GPU sharing, or thermal/power
+throttling. Fusing Conv+BatchNorm weights is an **inference-only** optimization
+and should not be applied to a BN-training network. NMS acceleration affects
+test evaluation only; NMS is not called in the training loop.
+
 ## Outputs
 
 ```text
