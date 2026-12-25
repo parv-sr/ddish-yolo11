@@ -19,8 +19,10 @@ SLIDES = {"503610SL-SNG", "503674SL-SNG", "503763SL-SNG"}
 
 
 def commands(size: str, arm: str, run_dir: Path, *,
-             epochs: int = 50, batch_size: int = 2,
-             lr: float = 1e-4, resume: bool = False) -> dict[str, list[str]]:
+             epochs: int = 200, batch_size: int = 2,
+             lr: float = 1e-4, early_stop_patience: int = 30,
+             early_stop_min_delta: float = 1e-3,
+             resume: bool = False) -> dict[str, list[str]]:
     if size not in SIZES or arm not in ARMS:
         raise ValueError(f"Unsupported model or arm: {size}/{arm}")
     model_name = "classifier_transfer" if arm == "control" else "p3_attention"
@@ -28,7 +30,10 @@ def commands(size: str, arm: str, run_dir: Path, *,
         sys.executable, "-m", "src.train",
         "--model", model_name, "--size", size,
         "--epochs", str(epochs), "--batch-size", str(batch_size),
-        "--lr", str(lr), "--split", "random",
+        "--lr", str(lr),
+        "--early-stop-patience", str(early_stop_patience),
+        "--early-stop-min-delta", str(early_stop_min_delta),
+        "--split", "random",
         "--p2-detection", "--geom-augment",
         "--run-dir", str(run_dir),
     ]
@@ -80,7 +85,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", nargs="+", choices=SIZES, default=list(SIZES))
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
-    parser.add_argument("--epochs", type=int, default=50)
+    parser.add_argument("--epochs", type=int, default=200)
+    parser.add_argument(
+        "--early-stop-patience", type=int, default=30,
+        help="Stop after this many epochs without improved validation loss.",
+    )
+    parser.add_argument(
+        "--early-stop-min-delta", type=float, default=1e-3,
+        help="Minimum absolute decrease in validation loss to reset patience.",
+    )
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--run-root", type=Path, default=Path("runs/experiment_09_p3_attention"))
@@ -91,6 +104,8 @@ def main() -> None:
 
     if args.epochs < 1 or args.batch_size < 1 or args.lr <= 0:
         parser.error("epochs, batch size and learning rate must be positive")
+    if args.early_stop_patience < 1 or not (0 <= args.early_stop_min_delta < float("inf")):
+        parser.error("early-stop-patience must be >=1 and min-delta finite and nonnegative")
     if len(set(args.sizes)) != len(args.sizes) or len(set(args.arms)) != len(args.arms):
         parser.error("Do not repeat size or arm choices")
     root = args.run_root if args.run_root.is_absolute() else ROOT / args.run_root
@@ -125,7 +140,19 @@ def main() -> None:
                         raise RuntimeError(f"Unexpected training data/augmentation protocol in {last}")
                     if saved.get("init_weights") is not None:
                         raise RuntimeError(f"Refusing run initialized from a D-DISH checkpoint: {last}")
-                    complete = int(saved["epoch"]) >= args.epochs
+                    if (
+                        saved.get("early_stop_patience") != args.early_stop_patience
+                        or saved.get("early_stop_min_delta") != args.early_stop_min_delta
+                        or saved.get("early_stop_target_epochs") != args.epochs
+                    ):
+                        raise RuntimeError(
+                            f"{last} was trained with another epoch/early-stopping protocol. "
+                            "Use the original options to finish it, or choose a fresh --run-root."
+                        )
+                    complete = (
+                        int(saved["epoch"]) >= args.epochs
+                        or bool(saved.get("early_stopped", False))
+                    )
                     can_resume = not complete
                 elif any(folder.iterdir()):
                     parser.error(
@@ -135,7 +162,10 @@ def main() -> None:
 
             steps = commands(
                 size, arm, folder, epochs=args.epochs, batch_size=args.batch_size,
-                lr=args.lr, resume=can_resume,
+                lr=args.lr,
+                early_stop_patience=args.early_stop_patience,
+                early_stop_min_delta=args.early_stop_min_delta,
+                resume=can_resume,
             )
             if not args.resume or not last.is_file():
                 run_step(f"{size}/{arm} smoke", steps["smoke"], args.dry_run)
