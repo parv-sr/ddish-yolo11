@@ -19,6 +19,7 @@ from src.dataset import (
 from src.losses import DDishLoss
 from src.model_variants import MODEL_NAMES, MODEL_SIZES, ModelConfig, build_model
 from src.augment import GeometricAugment
+from src.early_stopping import EarlyStopping
 
 
 def parse_args() -> argparse.Namespace:
@@ -27,6 +28,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model", choices=MODEL_NAMES, default="baseline")
     parser.add_argument("--size", choices=MODEL_SIZES, default="n")
     parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument(
+        "--early-stop-patience", type=int, default=0,
+        help="Stop after N consecutive epochs without sufficient validation-loss improvement; 0 disables.",
+    )
+    parser.add_argument(
+        "--early-stop-min-delta", type=float, default=0.0,
+        help="Minimum absolute improvement in validation loss required to reset patience.",
+    )
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--workers", type=int, default=2)
@@ -148,6 +157,12 @@ def main() -> None:
 
     if args.epochs < 1 or args.batch_size < 1:
         raise ValueError("Epochs and batch size must be positive")
+    if args.early_stop_patience == 0 and args.early_stop_min_delta != 0:
+        raise ValueError("--early-stop-min-delta requires --early-stop-patience > 0")
+    stopper = EarlyStopping(
+        patience=args.early_stop_patience,
+        min_delta=args.early_stop_min_delta,
+    )
 
     args.run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -278,6 +293,19 @@ def main() -> None:
 
         if ModelConfig.from_checkpoint(checkpoint) != config:
             raise RuntimeError("Checkpoint model configuration mismatch")
+        if checkpoint.get("early_stop_patience", 0) != args.early_stop_patience:
+            raise RuntimeError("Early stopping patience differs from the checkpoint")
+        if checkpoint.get("early_stop_min_delta", 0.0) != args.early_stop_min_delta:
+            raise RuntimeError("Early stopping min_delta differs from the checkpoint")
+        if args.early_stop_patience and checkpoint.get("early_stop_target_epochs") != args.epochs:
+            raise RuntimeError(
+                "Cannot resume early-stopping run with a different epoch budget; "
+                "the cosine LR schedule would no longer match"
+            )
+        if checkpoint.get("early_stopped", False):
+            raise RuntimeError(
+                "Run already finished through early stopping; use its best.pt for evaluation"
+            )
 
         saved_augment: bool = bool(checkpoint.get("geom_augment", False))
         if saved_augment != args.geom_augment:
@@ -306,10 +334,13 @@ def main() -> None:
         scheduler.load_state_dict(checkpoint["scheduler"])
 
         start_epoch = checkpoint["epoch"] + 1
-        best_val = checkpoint["best_val"]
+        best_val = float(checkpoint["best_val"])
+        stopper.best = best_val
+        stopper.bad_epochs = int(checkpoint.get("early_stop_bad_epochs", 0))
         init_source = checkpoint.get("init_weights")
 
-        print(f"Resuming from epoch {start_epoch}")
+        print(f"Resuming from epoch {start_epoch}; "
+              f"early-stop bad epochs: {stopper.bad_epochs}")
 
     else:
         with csv_path.open("w", newline="") as file:
@@ -362,10 +393,8 @@ def main() -> None:
                 elapsed,
             ])
 
-        improved = val_losses[0] < best_val
-
-        if improved:
-            best_val = float(val_losses[0])
+        improved, should_stop = stopper.step(float(val_losses[0]))
+        best_val = stopper.best
 
         checkpoint = {
             "epoch": epoch,
@@ -386,11 +415,29 @@ def main() -> None:
                 "black(Her2)",
             ],
         }
+        if args.early_stop_patience:
+            checkpoint.update({
+                "early_stop_patience": args.early_stop_patience,
+                "early_stop_min_delta": args.early_stop_min_delta,
+                "early_stop_bad_epochs": stopper.bad_epochs,
+                "early_stop_target_epochs": args.epochs,
+                "early_stopped": should_stop,
+            })
 
         torch.save(checkpoint, last_path)
 
         if improved:
             torch.save(checkpoint, best_path)
+
+        if should_stop:
+            print(
+                f"Early stopping at epoch {epoch}: validation loss did not "
+                f"improve by > {args.early_stop_min_delta:g} for "
+                f"{stopper.bad_epochs} consecutive epochs. "
+                f"Best validation loss: {best_val:.6f}.",
+                flush=True,
+            )
+            break
 
     print("\nTraining finished.")
     print("Best checkpoint:", best_path)
