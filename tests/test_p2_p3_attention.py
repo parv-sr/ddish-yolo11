@@ -156,6 +156,9 @@ class CombinedAttentionRunnerTests(unittest.TestCase):
         self.assertNotIn("--init-weights", joint["train"])
         self.assertNotIn("--resume", joint["train"])
         self.assertIn("--profile-vram", joint["smoke"])
+        self.assertEqual(
+            joint["train"][joint["train"].index("--log-every-batches") + 1], "10"
+        )
         self.assertEqual(joint["evaluate"][joint["evaluate"].index("--fixed-conf") + 1], "0.25")
         self.assertEqual(float(joint["evaluate"][joint["evaluate"].index("--nms-iou") + 1]), 0.7)
         self.assertEqual(joint["evaluate"][joint["evaluate"].index("--batch-size") + 1], "1")
