@@ -45,7 +45,7 @@ def commands(size: str, arm: str, run_dir: Path, *,
         "smoke": [
             sys.executable, "-m", "scripts.smoke_train",
             "--model", model_name, "--size", size, "--p2-detection",
-            "--batch-size", str(batch_size),
+            "--batch-size", str(batch_size), "--profile-vram",
         ],
         "train": train,
         "evaluate": [
