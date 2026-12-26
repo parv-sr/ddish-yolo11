@@ -257,6 +257,10 @@ class DDishYOLO(nn.Module):
         """Optional P3 neck refinement; baseline leaves features unchanged."""
         return feature
 
+    def refine_p2(self, feature: Tensor) -> Tensor:
+        """Optional attention on fused P2 for signal detection only."""
+        return feature
+
     def extract_features(
         self,
         images: Tensor,
@@ -334,6 +338,7 @@ class DDishYOLO(nn.Module):
             )
 
             p2 = self.p2_fusion(fused)
+            p2 = self.refine_p2(p2)
 
             signal_features = [
                 p2,
