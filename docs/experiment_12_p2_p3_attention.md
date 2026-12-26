@@ -81,8 +81,9 @@ uv run --no-sync python -m scripts.run_p2_p3_attention
 
 The smoke test makes a full optimizer step and checks that *both* new
 attention blocks receive gradients. It also reports peak PyTorch CUDA memory.
-Confirm that the active interpreter has `torch.cuda.is_available() == True`
-before starting; do not accidentally benchmark CPU training.
+The runner checks that CUDA is available **before creating run directories**
+and aborts rather than accidentally training on CPU. Confirm that your CUDA
+PyTorch installation is working before starting.
 
 Outputs:
 
