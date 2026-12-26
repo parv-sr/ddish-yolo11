@@ -157,7 +157,7 @@ class CombinedAttentionRunnerTests(unittest.TestCase):
         self.assertNotIn("--resume", joint["train"])
         self.assertIn("--profile-vram", joint["smoke"])
         self.assertEqual(joint["evaluate"][joint["evaluate"].index("--fixed-conf") + 1], "0.25")
-        self.assertEqual(joint["evaluate"][joint["evaluate"].index("--nms-iou") + 1], "0.7")
+        self.assertEqual(float(joint["evaluate"][joint["evaluate"].index("--nms-iou") + 1]), 0.7)
         self.assertEqual(joint["evaluate"][joint["evaluate"].index("--batch-size") + 1], "1")
 
     def test_resume_never_uses_other_models_checkpoints(self):
