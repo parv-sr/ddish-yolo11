@@ -116,6 +116,16 @@ def main() -> None:
 
     if not args.dry_run:
         verify_original_dataset()
+        # Prevent accidental multi-hour CPU training on remote Windows hosts.
+        import torch
+
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "CUDA is unavailable in this Python environment; refusing to "
+                "launch Experiment 12 on CPU. Check torch.version.cuda and "
+                "torch.cuda.is_available() before retrying."
+            )
+        print(f"CUDA ready: {torch.cuda.get_device_name(0)}", flush=True)
 
     for size in args.sizes:
         for arm in args.arms:
