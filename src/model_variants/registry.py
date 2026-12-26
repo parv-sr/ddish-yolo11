@@ -10,6 +10,7 @@ from src.model_variants.classifier_transfer import ClassifierTransferYOLO
 from src.model_variants.p2_segmentation import P2SegmentationYOLO
 from src.model_variants.p3_relocated import P3RelocatedYOLO
 from src.model_variants.p3_attention import P3AttentionYOLO
+from src.model_variants.p2_attention import P2AttentionYOLO
 
 MODEL_REGISTRY: dict[str, type[DDishYOLO]] = {
     "baseline": DDishYOLO,
@@ -17,6 +18,7 @@ MODEL_REGISTRY: dict[str, type[DDishYOLO]] = {
     "p2_segmentation": P2SegmentationYOLO,
     "p3_relocated": P3RelocatedYOLO,
     "p3_attention": P3AttentionYOLO,
+    "p2_attention": P2AttentionYOLO,
 }
 MODEL_NAMES: tuple[str, ...] = tuple(MODEL_REGISTRY)
 MODEL_SIZES: tuple[str, ...] = ("n", "s", "m", "l", "x")
@@ -41,6 +43,8 @@ class ModelConfig:
             raise ValueError("P3 relocation requires P2 detection")
         if self.name == "p3_attention" and not self.p2_detection:
             raise ValueError("P3 attention requires P2 detection")
+        if self.name == "p2_attention" and not self.p2_detection:
+            raise ValueError("P2 attention requires P2 detection")
 
     @classmethod
     def from_checkpoint(cls, checkpoint: Mapping[str, Any]) -> ModelConfig:
