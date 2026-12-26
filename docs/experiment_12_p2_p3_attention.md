@@ -95,6 +95,17 @@ runs/experiment_12_p2_p3_attention/yolo11l/p2_p3_attention/
   evaluation_best_bs1/metrics.json
 ```
 
+Experiment 12 prints training progress after batch 1 and every 10 batches,
+including stage elapsed time and PyTorch CUDA allocated/reserved memory. This
+logging is optional in the general trainer and does not alter optimization.
+If the initial training run is so slow that no epoch completes, press Ctrl+C;
+there is no checkpoint to resume from. Keep the old incomplete folder intact
+and restart with a fresh run root:
+
+```cmd
+uv run --no-sync python -m scripts.run_p2_p3_attention --run-root runs/experiment_12_diagnostic
+```
+
 Use `--resume` only after this exact Experiment 12 run has a compatible
 `last.pt`. An interrupted run *before* the first checkpoint is not
 resumable: inspect or relocate the partial output folder. For a fresh
