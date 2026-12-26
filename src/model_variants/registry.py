@@ -12,6 +12,7 @@ from src.model_variants.p3_relocated import P3RelocatedYOLO
 from src.model_variants.p3_attention import P3AttentionYOLO
 from src.model_variants.p2_attention import P2AttentionYOLO
 from src.model_variants.p2_p3_attention import P2P3AttentionYOLO
+from src.model_variants.p4_attention import P4AttentionYOLO
 
 MODEL_REGISTRY: dict[str, type[DDishYOLO]] = {
     "baseline": DDishYOLO,
@@ -21,6 +22,7 @@ MODEL_REGISTRY: dict[str, type[DDishYOLO]] = {
     "p3_attention": P3AttentionYOLO,
     "p2_attention": P2AttentionYOLO,
     "p2_p3_attention": P2P3AttentionYOLO,
+    "p4_attention": P4AttentionYOLO,
 }
 MODEL_NAMES: tuple[str, ...] = tuple(MODEL_REGISTRY)
 MODEL_SIZES: tuple[str, ...] = ("n", "s", "m", "l", "x")
@@ -49,6 +51,8 @@ class ModelConfig:
             raise ValueError("P2 attention requires P2 detection")
         if self.name == "p2_p3_attention" and not self.p2_detection:
             raise ValueError("Joint P2/P3 attention requires P2 detection")
+        if self.name == "p4_attention" and not self.p2_detection:
+            raise ValueError("P4 attention requires P2 detection")
 
     @classmethod
     def from_checkpoint(cls, checkpoint: Mapping[str, Any]) -> ModelConfig:

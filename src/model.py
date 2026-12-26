@@ -261,6 +261,10 @@ class DDishYOLO(nn.Module):
         """Optional attention on fused P2 for signal detection only."""
         return feature
 
+    def refine_p4(self, feature: Tensor) -> Tensor:
+        """Optional P4 neck refinement before P5 bottom-up processing."""
+        return feature
+
     def extract_features(
         self,
         images: Tensor,
@@ -297,6 +301,9 @@ class DDishYOLO(nn.Module):
 
             if layer.i == self.feature_indices[0]:
                 x = self.refine_p3(x)
+
+            if layer.i == self.feature_indices[1]:
+                x = self.refine_p4(x)
 
             if layer.i in self.save:
                 cached[layer.i] = x
