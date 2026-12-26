@@ -59,11 +59,19 @@ Launch only the P2 attention arm (default is YOLO11l):
 uv run --no-sync python -m scripts.run_p2_attention
 ```
 
-Optionally run a fresh control in the same experiment directory:
+**Reuse the existing Experiment 09 YOLO11l control**: do not run a new
+control arm. The default P2 command above trains and evaluates only
+`p2_attention`. For the final table, compare:
 
-```powershell
-uv run --no-sync python -m scripts.run_p2_attention --arms control p2_attention
+```text
+runs/experiment_09_p3_attention/yolo11l/control/evaluation_best_bs1/metrics.json
+runs/experiment_09_p3_attention/yolo11l/p3_attention/evaluation_best_bs1/metrics.json
+runs/experiment_11_p2_attention/yolo11l/p2_attention/evaluation_best_bs1/metrics.json
 ```
+
+The previous checkpoints remain untouched. Verify the original control
+used the same 900 patches, 720/180 split, seed, batch size, augmentation,
+epoch budget, early-stopping settings and evaluation thresholds.
 
 For a compatible already-started P2 run, append `--resume`.
 If the 12 GB GPU cannot complete the smoke test at batch size 2, prefer a GPU
