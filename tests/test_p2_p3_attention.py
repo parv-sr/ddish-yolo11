@@ -84,22 +84,22 @@ class CombinedAttentionArchitectureTests(unittest.TestCase):
 
         events = []
         captured = {}
+
+        def capture_p3(module, inputs, output):
+            events.append("p3")
+
+        def capture_fusion(module, inputs, output):
+            events.append("fusion")
+            captured["fused"] = output.detach().clone()
+
+        def capture_p2(module, inputs):
+            events.append("p2")
+            captured["attention_input"] = inputs[0].detach().clone()
+
         hooks = [
-            model.p3_attention.register_forward_hook(
-                lambda module, inputs, output: events.append("p3")
-            ),
-            model.p2_fusion.register_forward_hook(
-                lambda module, inputs, output: (
-                    events.append("fusion"),
-                    captured.update(fused=output.detach().clone()),
-                )
-            ),
-            model.p2_attention.register_forward_pre_hook(
-                lambda module, inputs: (
-                    events.append("p2"),
-                    captured.update(attention_input=inputs[0].detach().clone()),
-                )
-            ),
+            model.p3_attention.register_forward_hook(capture_p3),
+            model.p2_fusion.register_forward_hook(capture_fusion),
+            model.p2_attention.register_forward_pre_hook(capture_p2),
         ]
         try:
             nucleus_features, signal_features = model.extract_features(torch.randn(1, 128, 4, 4))
