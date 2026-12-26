@@ -22,7 +22,7 @@ def commands(size: str, arm: str, run_dir: Path, *,
              epochs: int = 200, batch_size: int = 2,
              lr: float = 1e-4, early_stop_patience: int = 30,
              early_stop_min_delta: float = 1e-3,
-             resume: bool = False) -> dict[str, list[str]]:
+             resume: bool = False, log_every_batches: int = 10) -> dict[str, list[str]]:
     if size not in SIZES or arm not in ARMS:
         raise ValueError(f"Unsupported model or arm: {size}/{arm}")
     model_name = "p2_p3_attention"
@@ -31,6 +31,7 @@ def commands(size: str, arm: str, run_dir: Path, *,
         "--model", model_name, "--size", size,
         "--epochs", str(epochs), "--batch-size", str(batch_size),
         "--lr", str(lr),
+        "--log-every-batches", str(log_every_batches),
         "--early-stop-patience", str(early_stop_patience),
         "--early-stop-min-delta", str(early_stop_min_delta),
         "--split", "random",
@@ -100,6 +101,8 @@ def main() -> None:
     )
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--log-every-batches", type=int, default=10,
+                        help="Print progress after the first batch and every N batches.")
     parser.add_argument("--run-root", type=Path, default=Path("runs/experiment_12_p2_p3_attention"))
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--smoke-only", action="store_true")
@@ -108,6 +111,8 @@ def main() -> None:
 
     if args.epochs < 1 or args.batch_size < 1 or args.lr <= 0:
         parser.error("epochs, batch size and learning rate must be positive")
+    if args.log_every_batches < 1:
+        parser.error("--log-every-batches must be >= 1")
     if args.early_stop_patience < 1 or not (0 <= args.early_stop_min_delta < float("inf")):
         parser.error("early-stop-patience must be >=1 and min-delta finite and nonnegative")
     if len(set(args.sizes)) != len(args.sizes) or len(set(args.arms)) != len(args.arms):
@@ -179,6 +184,7 @@ def main() -> None:
                 lr=args.lr,
                 early_stop_patience=args.early_stop_patience,
                 early_stop_min_delta=args.early_stop_min_delta,
+                log_every_batches=args.log_every_batches,
                 resume=can_resume,
             )
             if not args.resume or not last.is_file():
