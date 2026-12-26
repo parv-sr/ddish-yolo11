@@ -40,6 +40,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--lr", type=float, default=1e-4)
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument(
+        "--log-every-batches", type=int, default=0,
+        help="Print elapsed time and CUDA memory every N batches; 0 disables.",
+    )
+    parser.add_argument(
         "--run-dir",
         type=Path,
         default=Path("runs/ddish11n"),
@@ -96,8 +100,16 @@ def make_loader(
         persistent_workers=workers > 0,
     )
 
-def run_epoch(model: torch.nn.Module, criterion: DDishLoss, loader: DataLoader, optimizer: torch.optim.Optimizer | None, device: torch.device) -> np.ndarray:
+def run_epoch(
+    model: torch.nn.Module,
+    criterion: DDishLoss,
+    loader: DataLoader,
+    optimizer: torch.optim.Optimizer | None,
+    device: torch.device,
+    log_every_batches: int = 0,
+) -> np.ndarray:
     training = optimizer is not None
+    epoch_started = time.perf_counter()
 
     if training:
         model.train()
@@ -113,7 +125,7 @@ def run_epoch(model: torch.nn.Module, criterion: DDishLoss, loader: DataLoader, 
     n_images = 0
 
     with torch.set_grad_enabled(training):
-        for batch in loader:
+        for batch_number, batch in enumerate(loader, start=1):
             images = batch["images"].to(
                 device, non_blocking=True
             )
@@ -146,6 +158,23 @@ def run_epoch(model: torch.nn.Module, criterion: DDishLoss, loader: DataLoader, 
 
             n_images += images.shape[0]
 
+            if log_every_batches and (
+                batch_number % log_every_batches == 0 or batch_number == len(loader)
+            ):
+                elapsed = time.perf_counter() - epoch_started
+                cuda_usage = ""
+                if device.type == "cuda":
+                    allocated = torch.cuda.memory_allocated(device) / (1024 ** 3)
+                    reserved = torch.cuda.memory_reserved(device) / (1024 ** 3)
+                    cuda_usage = f" | CUDA allocated {allocated:.2f} GiB, reserved {reserved:.2f} GiB"
+                stage = "train" if training else "val"
+                print(
+                    f"  {stage} batch {batch_number}/{len(loader)} | "
+                    f"{elapsed:.1f}s elapsed ({elapsed / batch_number:.2f}s/batch avg)"
+                    f"{cuda_usage}",
+                    flush=True,
+                )
+
     return totals / n_images
 
 
@@ -157,6 +186,8 @@ def main() -> None:
 
     if args.epochs < 1 or args.batch_size < 1:
         raise ValueError("Epochs and batch size must be positive")
+    if args.log_every_batches < 0:
+        raise ValueError("--log-every-batches must be nonnegative")
     if args.early_stop_patience == 0 and args.early_stop_min_delta != 0:
         raise ValueError("--early-stop-min-delta requires --early-stop-patience > 0")
     stopper = EarlyStopping(
@@ -362,11 +393,13 @@ def main() -> None:
         lr = optimizer.param_groups[0]["lr"]
 
         train_losses = run_epoch(
-            model, criterion, train_loader, optimizer, device
+            model, criterion, train_loader, optimizer, device,
+            log_every_batches=args.log_every_batches,
         )
 
         val_losses = run_epoch(
-            model, criterion, val_loader, None, device
+            model, criterion, val_loader, None, device,
+            log_every_batches=args.log_every_batches,
         )
 
         scheduler.step()
