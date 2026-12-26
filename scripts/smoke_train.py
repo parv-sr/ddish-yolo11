@@ -18,11 +18,18 @@ def main() -> None:
     parser.add_argument("--model", choices=MODEL_NAMES, default="baseline")
     parser.add_argument("--size", choices=MODEL_SIZES, default="n")
     parser.add_argument("--p2-detection", action="store_true")
+    parser.add_argument("--batch-size", type=int, default=2)
+    parser.add_argument("--profile-vram", action="store_true", help="Print peak PyTorch VRAM allocated/reserved.")
     args: argparse.Namespace = parser.parse_args()
+    if args.batch_size < 1:
+        parser.error("--batch-size must be positive")
 
     device = torch.device(
         "cuda" if torch.cuda.is_available() else "cpu"
     )
+    if args.profile_vram and device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
 
     print("Device:", device)
 
@@ -31,7 +38,7 @@ def main() -> None:
 
     loader = DataLoader(
         DDishDataset(train),
-        batch_size=2,
+        batch_size=args.batch_size,
         shuffle=False,
         num_workers=0,
         collate_fn=collate_ddish,
@@ -110,11 +117,11 @@ def main() -> None:
 
         print(f"{name}: gradients OK")
 
-    if config.name in ("p3_relocated", "p3_attention"):
+    if config.name in ("p3_relocated", "p3_attention", "p2_attention"):
         # New high-resolution modules must receive trainable gradients.
         new_modules = (
-            ("p3_sppf", "p3_attention")
-            if config.name == "p3_relocated"
+            ("p3_sppf", "p3_attention") if config.name == "p3_relocated"
+            else ("p2_attention",) if config.name == "p2_attention"
             else ("p3_attention",)
         )
         for name in new_modules:
@@ -130,6 +137,13 @@ def main() -> None:
     )
 
     optimizer.step()
+
+    if args.profile_vram and device.type == "cuda":
+        torch.cuda.synchronize(device)
+        peak_allocated = torch.cuda.max_memory_allocated(device) / (1024 ** 3)
+        peak_reserved = torch.cuda.max_memory_reserved(device) / (1024 ** 3)
+        print(f"Peak PyTorch CUDA allocated: {peak_allocated:.2f} GiB")
+        print(f"Peak PyTorch CUDA reserved:  {peak_reserved:.2f} GiB")
 
     print("\nOPTIMIZER STEP PASSED")
 
