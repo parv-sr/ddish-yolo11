@@ -34,8 +34,8 @@ class PassThrough(nn.Module):
 def synthetic_base_init(self, variant="l", p2_detection=True):
     nn.Module.__init__(self)
     self.shared = nn.Sequential(*[PassThrough(i) for i in range(23)])
-    self.shared[9] = SPPF(64, 64, k=5)
-    self.shared[10] = C2PSA(64, 64, n=1, e=0.5)
+    self.shared[9] = SPPF(128, 128, k=5)
+    self.shared[10] = C2PSA(128, 128, n=1, e=0.5)
     for index, layer in enumerate(self.shared):
         layer.i = index
         layer.f = -1
@@ -44,10 +44,10 @@ def synthetic_base_init(self, variant="l", p2_detection=True):
     self.p2_index = 2
     self.p2_detection = p2_detection
     self.save = {2, 16, 19, 22}
-    self.p2_fusion = nn.Conv2d(128, 64, 1)
+    self.p2_fusion = nn.Conv2d(256, 128, 1)
 
     conv_wrapper = nn.Module()
-    conv_wrapper.conv = nn.Conv2d(64, 64, 1)
+    conv_wrapper.conv = nn.Conv2d(128, 128, 1)
     head = nn.Module()
     head.cv2 = nn.ModuleList([nn.Sequential(conv_wrapper)])
     self.nucleus_head = head
@@ -102,7 +102,7 @@ class CombinedAttentionArchitectureTests(unittest.TestCase):
             ),
         ]
         try:
-            nucleus_features, signal_features = model.extract_features(torch.randn(1, 64, 4, 4))
+            nucleus_features, signal_features = model.extract_features(torch.randn(1, 128, 4, 4))
         finally:
             for hook in hooks:
                 hook.remove()
@@ -112,7 +112,7 @@ class CombinedAttentionArchitectureTests(unittest.TestCase):
         self.assertEqual(len(nucleus_features), 3)
         self.assertEqual(len(signal_features), 4)
         self.assertIs(signal_features[1], nucleus_features[0])
-        self.assertEqual(signal_features[0].shape, (1, 64, 4, 4))
+        self.assertEqual(signal_features[0].shape, (1, 128, 4, 4))
 
         signal_features[0].square().mean().backward()
         for name in ("p3_attention", "p2_attention"):
