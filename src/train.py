@@ -159,7 +159,7 @@ def run_epoch(
             n_images += images.shape[0]
 
             if log_every_batches and (
-                batch_number % log_every_batches == 0 or batch_number == len(loader)
+                batch_number == 1 or batch_number % log_every_batches == 0 or batch_number == len(loader)
             ):
                 elapsed = time.perf_counter() - epoch_started
                 cuda_usage = ""
