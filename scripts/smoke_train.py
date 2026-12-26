@@ -117,10 +117,11 @@ def main() -> None:
 
         print(f"{name}: gradients OK")
 
-    if config.name in ("p3_relocated", "p3_attention", "p2_attention"):
+    if config.name in ("p3_relocated", "p3_attention", "p2_attention", "p2_p3_attention"):
         # New high-resolution modules must receive trainable gradients.
         new_modules = (
             ("p3_sppf", "p3_attention") if config.name == "p3_relocated"
+            else ("p2_attention", "p3_attention") if config.name == "p2_p3_attention"
             else ("p2_attention",) if config.name == "p2_attention"
             else ("p3_attention",)
         )
