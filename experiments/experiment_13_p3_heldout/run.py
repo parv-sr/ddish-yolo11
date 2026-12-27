@@ -228,7 +228,7 @@ def main(argv=None):
     optimizer = torch.optim.AdamW((p for p in model.parameters() if p.requires_grad),
                                   lr=args.lr, weight_decay=1e-4,
                                   fused=True if args.fused_adamw else None)
-    scaler = torch.amp.GradScaler("cuda", enabled=args.precision == "fp16")
+    scaler = torch.amp.GradScaler("cuda", enabled=args.precision == "fp16", init_scale=1024.)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
         optimizer, T_max=args.epochs, eta_min=args.lr * .1)
     train_loader = loader(splits["train"], args, shuffle=True)
@@ -237,7 +237,8 @@ def main(argv=None):
         torch.cuda.reset_peak_memory_stats(device)
         loss = epoch(model, criterion, islice(train_loader, 1), device, args, optimizer, scaler)
         grads = [p.grad for p in model.p3_attention.parameters() if p.grad is not None]
-        if not grads or not all(torch.isfinite(g).all().item() for g in grads):
+        if (not grads or not all(torch.isfinite(g).all().item() for g in grads)
+                or not any(torch.count_nonzero(g).item() for g in grads)):
             raise RuntimeError("P3 attention lacks finite gradients")
         if any(p.grad is not None for p in model.nucleus_head.parameters()):
             raise RuntimeError("Frozen nucleus head received gradients")
@@ -326,7 +327,7 @@ def main(argv=None):
         publish_history()
         print(f"Epoch {number:03d}/{args.epochs} | train={train_loss:.4f} | val={val_loss:.4f} | "
               f"best={stopper.best:.4f} | lr={rate:.2e} | GPU {allocated:.2f}/{reserved:.2f} GiB "
-              f"(alloc/res) | {elapsed:.1f}s | ETA(max) {eta/3600:.2f}h | "
+              f"(alloc/res) | train+val {elapsed:.1f}s | ETA(max) {eta/3600:.2f}h | "
               f"{'NEW BEST' if improved else f'stale {stopper.bad_epochs}/{stopper.patience}'}",
               flush=True)
         if stop:
