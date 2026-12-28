@@ -30,6 +30,19 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(int(data.decode_mask({"size": [2, 2], "counts": [1, 2, 1]}, 2, 2).sum()), 2)
         self.assertEqual(int(data.decode_mask({"size": [2, 2], "counts": "121"}, 2, 2).sum()), 2)
 
+    def test_hbch_filename_resolution(self):
+        field = "647_HER2_D-DISH-2"
+        actual = field + "_patch_000_000.png"
+        duplicated = field + "__" + actual
+        files = {actual: Path(actual)}
+        self.assertEqual(data.resolve_filename(duplicated, files, "6888_HBCH"), actual)
+        self.assertEqual(data.resolve_filename(actual, files, "6888_HBCH"), actual)
+        with self.assertRaises(ValueError):
+            data.resolve_filename(duplicated, files, "503776_SNG")
+        with self.assertRaises(ValueError):
+            data.resolve_filename("other__" + actual, files, "6888_HBCH")
+        self.assertEqual(data.resolve_filename(duplicated, {**files, duplicated: Path(duplicated)}, "6888_HBCH"), duplicated)
+
     def test_split_and_fingerprints(self):
         from unittest.mock import patch
         with TemporaryDirectory() as tmp:
@@ -38,8 +51,10 @@ class ProtocolTest(unittest.TestCase):
                 folder = root / subject
                 (folder / "patches").mkdir(parents=True)
                 (folder / "initial_annotations").mkdir()
-                Image.new("RGB", (256, 256), (j, 0, 0)).save(folder / "patches" / "a.png")
-                coco = {"images": [{"id": 1, "file_name": "a.png", "width": 256, "height": 256}],
+                actual = "a_patch_000_000.png" if subject == "6888_HBCH" else "a.png"
+                annotated = "a__" + actual if subject == "6888_HBCH" else actual
+                Image.new("RGB", (256, 256), (j, 0, 0)).save(folder / "patches" / actual)
+                coco = {"images": [{"id": 1, "file_name": annotated, "width": 256, "height": 256}],
                         "categories": [{"id": 17, "name": "Nucleus"}, {"id": 8, "name": "black(Her2)"}],
                         "annotations": [
                             {"id": 1, "image_id": 1, "category_id": 17, "bbox": [1, 1, 5, 5], "segmentation": [[1, 1, 6, 1, 6, 6, 1, 6]]},
@@ -51,9 +66,11 @@ class ProtocolTest(unittest.TestCase):
                 self.assertEqual([len(splits[k]) for k in data.SUBJECTS], [3, 1, 1])
                 self.assertEqual(manifest["test"]["objects_per_class"], [1, 0, 0])
                 self.assertEqual(manifest["test"]["nucleus_instances"], 1)
+                self.assertEqual(manifest["subject_audit"]["6888_HBCH"]["resolved_filename_prefixes"], 1)
+                self.assertEqual(splits["test"][0]["path"].name, "a_patch_000_000.png")
                 reference = root / "reference.json"
                 reference.write_text(json.dumps(manifest))
                 data.load_partition(root, reference)
-                Image.new("RGB", (256, 256), (0, 0, 0)).save(root / "6888_HBCH/patches/a.png")
+                Image.new("RGB", (256, 256), (0, 0, 0)).save(root / "6888_HBCH/patches/a_patch_000_000.png")
                 with self.assertRaisesRegex(ValueError, "across splits"):
                     data.load_partition(root)

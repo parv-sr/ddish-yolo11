@@ -112,6 +112,17 @@ def _unique(items, what):
         raise ValueError(f"Duplicate {what} IDs")
 
 
+def resolve_filename(filename, files, subject):
+    """Match exact basenames, or the known repeated HBCH COCO field prefix."""
+    if filename in files:
+        return filename
+    if subject == "6888_HBCH":
+        prefix, separator, suffix = filename.partition("__")
+        if separator and prefix and suffix.startswith(prefix + "_patch_") and suffix in files:
+            return suffix
+    raise ValueError(f"Missing image in {subject}: {filename}")
+
+
 def load_partition(root, reference_manifest=None):
     root = Path(root).resolve()
     splits, fingerprints, audit = {}, {}, {}
@@ -161,11 +172,15 @@ def load_partition(root, reference_manifest=None):
                 raw_counts[names[ann["category_id"]]] += 1
             digest = hashlib.sha256(raw)
             seen = set()
+            resolved_prefixes = 0
             subject_records = []
             for item in sorted(coco["images"], key=lambda i: i["file_name"].replace(chr(92), "/")):
                 filename = item["file_name"].replace(chr(92), "/").rsplit("/", 1)[-1]
-                if filename in seen or filename not in files:
-                    raise ValueError(f"Duplicate/missing image in {subject}: {filename}")
+                original = filename
+                filename = resolve_filename(original, files, subject)
+                resolved_prefixes += int(filename != original)
+                if filename in seen:
+                    raise ValueError(f"Multiple COCO entries resolve to {subject}/{filename}")
                 seen.add(filename)
                 path = files[filename]
                 if (item["width"], item["height"]) != (256, 256):
@@ -206,7 +221,8 @@ def load_partition(root, reference_manifest=None):
             if not subject_records or not any(r["nuclei"] for r in subject_records):
                 raise ValueError(f"No nucleus annotations in {subject}")
             fingerprints[subject] = digest.hexdigest()
-            audit[subject] = {"images": len(subject_records), "raw_categories": dict(sorted(raw_counts.items())),
+            audit[subject] = {"images": len(subject_records), "resolved_filename_prefixes": resolved_prefixes,
+                              "raw_categories": dict(sorted(raw_counts.items())),
                               "category_ids": {str(i): n for i, n in sorted(names.items())}}
             records.extend(subject_records)
         if len(records) != EXPECTED_COUNTS[split]:
