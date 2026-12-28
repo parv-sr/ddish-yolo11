@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-CLASS_NAMES = ("HER2 (black)", "Chr17 (pink)", "Fusion", "HER2_cluster3")
+CLASS_NAMES = ("HER2 (black)", "Chr17 (pink)", "Fusion")
 SUBJECTS = {
     "train": ("503610SL-SNG", "503674SL-SNG", "503763SL-SNG"),
     "valid": ("503776_SNG",),
@@ -21,9 +21,17 @@ ALIASES = {
     "blackher2": 0, "her2black": 0, "black": 0,
     "pinkchr17": 1, "chr17pink": 1, "pink": 1,
     "fusionher2chr17": 2, "fusion": 2,
-    "her2cluster3": 3,
     "nucleus": "nucleus", "nuclei": "nucleus",
-    "exclude": "omit", "excludestromalcell": "omit", "her2cluster6": "omit", "her2cluster12": "omit",
+    "exclude": "omit",
+    "excludestromalcell": "omit",
+    "excludeoverlappingcells": "omit",
+    "excludeoverlappingredsignals": "omit",
+    "excludesingleredsignal": "omit",
+    "excludesingleblacksignal": "omit",
+    "excludesignalonperiphery": "omit",
+    "her2cluster3": "omit",
+    "her2cluster6": "omit",
+    "her2cluster12": "omit",
 }
 
 
@@ -109,11 +117,22 @@ def load_partition(root, reference_manifest=None):
     splits, fingerprints, audit = {}, {}, {}
     all_hashes = {}
     manifest = {
-        "dataset": "ddish_full_patches_v1", "split": "fixed_subject_cross_site",
+        "dataset": "ddish_full_patches_threeclass_v1", "split": "fixed_subject_cross_site",
         "seed": 42, "held_out_subject": "6888_HBCH", "classes": list(CLASS_NAMES),
         "image_size": 256, "reserved_subjects": ["502459_HBCH"],
         "source_sha256_by_subject": fingerprints, "subject_audit": audit,
-        "omitted_categories": ["exclude", "exclude_stromal_cell", "HER2_cluster6", "HER2_cluster12"],
+        "omitted_categories": [
+            "exclude",
+            "exclude_stromal_cell",
+            "exclude_overlapping_cells",
+            "exclude_overlapping_red_signals",
+            "exclude_single_red_signal",
+            "exclude_single_black_signal",
+            "exclude_signal_on_periphery",
+            "HER2_cluster3",
+            "HER2_cluster6",
+            "HER2_cluster12",
+        ],
     }
     for split, subjects in SUBJECTS.items():
         records = []

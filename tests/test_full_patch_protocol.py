@@ -11,9 +11,20 @@ from experiments.experiment_14_full_patches import data
 class ProtocolTest(unittest.TestCase):
     def test_category_and_masks(self):
         self.assertEqual(data.category("black(Her2)"), 0)
-        self.assertEqual(data.category("HER2_cluster3"), 3)
         self.assertEqual(data.category("Nucleus"), "nucleus")
-        self.assertEqual(data.category("exclude_stromal_cell"), "omit")
+        for name in (
+            "exclude",
+            "exclude_stromal_cell",
+            "exclude_overlapping_cells",
+            "exclude_overlapping_red_signals",
+            "exclude_single_red_signal",
+            "exclude_single_black_signal",
+            "exclude_signal_on_periphery",
+            "HER2_cluster3",
+            "HER2_cluster6",
+            "HER2_cluster12",
+        ):
+            self.assertEqual(data.category(name), "omit")
         with self.assertRaises(ValueError):
             data.category("unreviewed")
         self.assertEqual(int(data.decode_mask({"size": [2, 2], "counts": [1, 2, 1]}, 2, 2).sum()), 2)
@@ -38,7 +49,7 @@ class ProtocolTest(unittest.TestCase):
             with patch.object(data, "EXPECTED_COUNTS", {"train": 3, "valid": 1, "test": 1}):
                 splits, manifest = data.load_partition(root)
                 self.assertEqual([len(splits[k]) for k in data.SUBJECTS], [3, 1, 1])
-                self.assertEqual(manifest["test"]["objects_per_class"], [1, 0, 0, 0])
+                self.assertEqual(manifest["test"]["objects_per_class"], [1, 0, 0])
                 self.assertEqual(manifest["test"]["nucleus_instances"], 1)
                 reference = root / "reference.json"
                 reference.write_text(json.dumps(manifest))

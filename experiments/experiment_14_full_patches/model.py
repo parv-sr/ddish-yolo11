@@ -1,4 +1,4 @@
-"""Joint P3-attention YOLO11l with four signal classes."""
+"""Joint P3-attention YOLO11l with three signal classes in canonical order."""
 
 import math
 
