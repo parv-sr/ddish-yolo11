@@ -13,6 +13,7 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(data.category("black(Her2)"), 0)
         self.assertEqual(data.category("HER2_cluster3"), 3)
         self.assertEqual(data.category("Nucleus"), "nucleus")
+        self.assertEqual(data.category("exclude_stromal_cell"), "omit")
         with self.assertRaises(ValueError):
             data.category("unreviewed")
         self.assertEqual(int(data.decode_mask({"size": [2, 2], "counts": [1, 2, 1]}, 2, 2).sum()), 2)

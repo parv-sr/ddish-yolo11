@@ -23,7 +23,7 @@ ALIASES = {
     "fusionher2chr17": 2, "fusion": 2,
     "her2cluster3": 3,
     "nucleus": "nucleus", "nuclei": "nucleus",
-    "exclude": "omit", "her2cluster6": "omit", "her2cluster12": "omit",
+    "exclude": "omit", "excludestromalcell": "omit", "her2cluster6": "omit", "her2cluster12": "omit",
 }
 
 
@@ -113,7 +113,7 @@ def load_partition(root, reference_manifest=None):
         "seed": 42, "held_out_subject": "6888_HBCH", "classes": list(CLASS_NAMES),
         "image_size": 256, "reserved_subjects": ["502459_HBCH"],
         "source_sha256_by_subject": fingerprints, "subject_audit": audit,
-        "omitted_categories": ["exclude", "HER2_cluster6", "HER2_cluster12"],
+        "omitted_categories": ["exclude", "exclude_stromal_cell", "HER2_cluster6", "HER2_cluster12"],
     }
     for split, subjects in SUBJECTS.items():
         records = []
