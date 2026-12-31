@@ -246,7 +246,8 @@ def main(argv=None, *, fresh_baseline=False):
                 raise RuntimeError("Joint head lacks finite nonzero gradients")
         val = epoch(model, criterion, islice(val_loader, 1), device, args)
         if fresh_baseline:
-            smoke_map = validation_map(model, splits["valid"][:1], device)
+            smoke_record = next(r for r in splits["valid"] if r["annotations"])
+            smoke_map = validation_map(model, [smoke_record], device)
             print(f"Signal mAP evaluation smoke passed: {smoke_map:.4f}", flush=True)
         print(f"Smoke passed | batch={args.batch_size} | loss={loss[0]:.4f} | val={val[0]:.4f} | "
               f"peak allocated={torch.cuda.max_memory_allocated(device)/2**30:.2f} GiB | "
