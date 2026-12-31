@@ -16,6 +16,12 @@ SUBJECTS = {
     "test": ("6888_HBCH",),
 }
 EXPECTED_COUNTS = {"train": 900, "valid": 300, "test": 242}
+PATHOLOGIST_SUBJECTS = {
+    "train": ("502459_HBCH",),
+    "valid": ("6888_HBCH",),
+    "test": ("503776_SNG",),
+}
+PATHOLOGIST_COUNTS = {"train": 720, "valid": 242, "test": 300}
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 ALIASES = {
     "blackher2": 0, "her2black": 0, "black": 0,
@@ -123,8 +129,10 @@ def resolve_filename(filename, files, subject):
     raise ValueError(f"Missing image in {subject}: {filename}")
 
 
-def load_partition(root, reference_manifest=None):
+def load_partition(root, reference_manifest=None, *, pathologist_only=False):
     root = Path(root).resolve()
+    partition = PATHOLOGIST_SUBJECTS if pathologist_only else SUBJECTS
+    expected_counts = PATHOLOGIST_COUNTS if pathologist_only else EXPECTED_COUNTS
     splits, fingerprints, audit = {}, {}, {}
     all_hashes = {}
     manifest = {
@@ -145,7 +153,16 @@ def load_partition(root, reference_manifest=None):
             "HER2_cluster12",
         ],
     }
-    for split, subjects in SUBJECTS.items():
+    if pathologist_only:
+        manifest.update(
+            dataset="ddish_full_patches_pathologist_threeclass_v1",
+            split="fixed_pathologist_subject_cross_site",
+            held_out_subject="503776_SNG",
+            reserved_subjects=[],
+            excluded_subjects=list(SUBJECTS["train"]),
+            annotation_policy="original_pathologist_clinically_eligible_signals",
+        )
+    for split, subjects in partition.items():
         records = []
         for subject in subjects:
             folder = root / subject
@@ -225,8 +242,8 @@ def load_partition(root, reference_manifest=None):
                               "raw_categories": dict(sorted(raw_counts.items())),
                               "category_ids": {str(i): n for i, n in sorted(names.items())}}
             records.extend(subject_records)
-        if len(records) != EXPECTED_COUNTS[split]:
-            raise ValueError(f"{split}: expected {EXPECTED_COUNTS[split]} images, got {len(records)}")
+        if len(records) != expected_counts[split]:
+            raise ValueError(f"{split}: expected {expected_counts[split]} images, got {len(records)}")
         splits[split] = records
         counts = Counter(a["category_id"] for r in records for a in r["annotations"])
         manifest[split] = {

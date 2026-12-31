@@ -21,12 +21,16 @@ from src.inference.postprocess import decode_batch
 from src.losses import DDishLoss
 
 
-def parse_args(argv=None, *, fresh_baseline=False):
+def parse_args(argv=None, *, fresh_baseline=False, pathologist_only=False):
+    if pathologist_only and not fresh_baseline:
+        raise ValueError("Pathologist-only protocol requires fresh mAP baseline")
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset-root", type=Path, required=True)
     p.add_argument("--reference-manifest", type=Path)
-    p.add_argument("--run-root", type=Path, default=Path("runs/yolo11l_p3_attention_sng_to_hbch" if fresh_baseline
-                                                   else "runs/experiment_14_full_patches"))
+    default_root = ("runs/experiment_18_pathologist_baseline" if pathologist_only
+                    else "runs/yolo11l_p3_attention_sng_to_hbch" if fresh_baseline
+                    else "runs/experiment_14_full_patches")
+    p.add_argument("--run-root", type=Path, default=Path(default_root))
     p.add_argument("--batch-size", type=int, default=8 if fresh_baseline else 2)
     p.add_argument("--workers", type=int, default=2)
     p.add_argument("--epochs", type=int, default=200)
@@ -54,6 +58,7 @@ def parse_args(argv=None, *, fresh_baseline=False):
     if args.resume and (args.prepare_only or args.smoke_only or args.benchmark_steps):
         p.error("Resume requires full training mode")
     args.fresh_baseline = fresh_baseline
+    args.pathologist_only = pathologist_only
     args.imgsz = 256
     args.eval_batch_size = args.batch_size
     return args
@@ -88,6 +93,8 @@ def protocol(args, manifest):
         result.update(schema="ddish_yolo11l_p3_signal_map_baseline_v1",
                       checkpoint_selection="max_validation_signal_map50_95",
                       early_stopping="validation_signal_map50_95_min_delta")
+    if getattr(args, "pathologist_only", False):
+        result["schema"] = "ddish_yolo11l_p3_pathologist_map_baseline_v1"
     return result
 
 
@@ -168,11 +175,12 @@ def write_json(path, data):
     temporary.replace(path)
 
 
-def main(argv=None, *, fresh_baseline=False):
-    args = parse_args(argv, fresh_baseline=fresh_baseline)
+def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
+    args = parse_args(argv, fresh_baseline=fresh_baseline, pathologist_only=pathologist_only)
     if fresh_baseline:
         from experiments.experiment_16_p3_baseline.report import validation_map, evaluate_splits
-    splits, manifest = load_partition(args.dataset_root, args.reference_manifest)
+    splits, manifest = load_partition(args.dataset_root, args.reference_manifest,
+                                      pathologist_only=pathologist_only)
     print_audit(manifest)
     for name in ("train", "valid", "test"):
         m = manifest[name]
