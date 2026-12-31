@@ -21,12 +21,13 @@ from src.inference.postprocess import decode_batch
 from src.losses import DDishLoss
 
 
-def parse_args(argv=None):
+def parse_args(argv=None, *, fresh_baseline=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset-root", type=Path, required=True)
     p.add_argument("--reference-manifest", type=Path)
-    p.add_argument("--run-root", type=Path, default=Path("runs/experiment_14_full_patches"))
-    p.add_argument("--batch-size", type=int, default=2)
+    p.add_argument("--run-root", type=Path, default=Path("runs/yolo11l_p3_attention_sng_to_hbch" if fresh_baseline
+                                                   else "runs/experiment_14_full_patches"))
+    p.add_argument("--batch-size", type=int, default=8 if fresh_baseline else 2)
     p.add_argument("--workers", type=int, default=2)
     p.add_argument("--epochs", type=int, default=200)
     p.add_argument("--patience", type=int, default=30)
@@ -52,13 +53,14 @@ def parse_args(argv=None):
         p.error("Invalid training or benchmark settings")
     if args.resume and (args.prepare_only or args.smoke_only or args.benchmark_steps):
         p.error("Resume requires full training mode")
+    args.fresh_baseline = fresh_baseline
     args.imgsz = 256
     args.eval_batch_size = args.batch_size
     return args
 
 
 def protocol(args, manifest):
-    return {
+    result = {
         "schema": "ddish_yolo11l_p3_joint_full_patches_v1",
         "manifest": manifest,
         "model": "yolo11l_p3_attention",
@@ -82,6 +84,11 @@ def protocol(args, manifest):
         "nms_iou": .7,
         "max_det": 300,
     }
+    if getattr(args, "fresh_baseline", False):
+        result.update(schema="ddish_yolo11l_p3_signal_map_baseline_v1",
+                      checkpoint_selection="max_validation_signal_map50_95",
+                      early_stopping="validation_signal_map50_95_min_delta")
+    return result
 
 
 def verify_protocol(old, current):
@@ -161,8 +168,10 @@ def write_json(path, data):
     temporary.replace(path)
 
 
-def main(argv=None):
-    args = parse_args(argv)
+def main(argv=None, *, fresh_baseline=False):
+    args = parse_args(argv, fresh_baseline=fresh_baseline)
+    if fresh_baseline:
+        from experiments.experiment_16_p3_baseline.report import validation_map, evaluate_splits
     splits, manifest = load_partition(args.dataset_root, args.reference_manifest)
     print_audit(manifest)
     for name in ("train", "valid", "test"):
@@ -189,16 +198,24 @@ def main(argv=None):
         torch.backends.cudnn.allow_tf32 = True
     seed_all(42)
     meta = protocol(args, manifest)
-    folder = args.run_root / "6888_HBCH"
+    folder = args.run_root if fresh_baseline else args.run_root / "6888_HBCH"
     last, best = folder / "last.pt", folder / "best.pt"
     metrics = folder / "metrics.json"
     info = folder / "manifest.json"
     transient = args.smoke_only or args.benchmark_steps
     if not transient:
         if args.resume:
-            if not (info.is_file() and last.is_file() and best.is_file()):
-                raise FileNotFoundError("Resume requires manifest and both checkpoints")
-            verify_protocol(json.loads(info.read_text(encoding="utf-8")), meta)
+            if not (last.is_file() and best.is_file()):
+                raise FileNotFoundError("Resume requires both checkpoints")
+            if fresh_baseline:
+                for path in (last, best):
+                    saved = torch.load(path, map_location="cpu", weights_only=True)
+                    verify_protocol(saved["protocol"], meta)
+                    del saved
+            else:
+                if not info.is_file():
+                    raise FileNotFoundError("Resume requires manifest")
+                verify_protocol(json.loads(info.read_text(encoding="utf-8")), meta)
             if metrics.is_file():
                 print(f"Already evaluated: {metrics}")
                 return
@@ -228,6 +245,10 @@ def main(argv=None):
             if not grads or not all(torch.isfinite(g).all().item() for g in grads) or not any(torch.count_nonzero(g).item() for g in grads):
                 raise RuntimeError("Joint head lacks finite nonzero gradients")
         val = epoch(model, criterion, islice(val_loader, 1), device, args)
+        if fresh_baseline:
+            smoke_record = next(r for r in splits["valid"] if r["annotations"])
+            smoke_map = validation_map(model, [smoke_record], device)
+            print(f"Signal mAP evaluation smoke passed: {smoke_map:.4f}", flush=True)
         print(f"Smoke passed | batch={args.batch_size} | loss={loss[0]:.4f} | val={val[0]:.4f} | "
               f"peak allocated={torch.cuda.max_memory_allocated(device)/2**30:.2f} GiB | "
               f"reserved={torch.cuda.max_memory_reserved(device)/2**30:.2f} GiB")
@@ -256,10 +277,13 @@ def main(argv=None):
     stopper = EarlyStopping(args.patience, args.min_delta)
     start = 1
     durations = []
+    best_map = -math.inf
     history = folder / "history.csv"
     columns = ["epoch", "lr", "train_joint_loss", "val_joint_loss", "seconds",
                "peak_allocated_gib", "peak_reserved_gib", "elapsed_seconds", "eta_seconds",
                "train_seg_loss", "train_det_loss", "val_seg_loss", "val_det_loss"]
+    if fresh_baseline:
+        columns.append("val_signal_map50_95")
     if args.resume:
         checkpoint = torch.load(last, map_location="cpu", weights_only=True)
         verify_protocol(checkpoint["protocol"], meta)
@@ -269,6 +293,8 @@ def main(argv=None):
         scaler.load_state_dict(checkpoint["scaler"])
         start = checkpoint["epoch"] + 1
         stopper.best, stopper.bad_epochs = checkpoint["best_val"], checkpoint["bad_epochs"]
+        if fresh_baseline:
+            best_map = checkpoint["best_map"]
         # Checkpoint history is authoritative if interrupted during CSV publication.
         rows = checkpoint["history"]
         if [r[0] for r in rows] != list(range(1, start)):
@@ -276,7 +302,8 @@ def main(argv=None):
         durations = [r[4] for r in rows]
     else:
         folder.mkdir(parents=True, exist_ok=True)
-        write_json(info, meta)
+        if not fresh_baseline:
+            write_json(info, meta)
         rows = []
     def publish_history():
         tmp = history.with_suffix(".tmp")
@@ -295,7 +322,15 @@ def main(argv=None):
         train_loss, train_seg, train_det = epoch(model, criterion, train_loader, device, args, optimizer, scaler)
         val_loss, val_seg, val_det = epoch(model, criterion, val_loader, device, args)
         scheduler.step()
-        improved, stop = stopper.step(val_loss)
+        if fresh_baseline:
+            val_map = validation_map(model, splits["valid"], device)
+            # Save the exact highest AP checkpoint; min_delta governs patience only.
+            _, stop = stopper.step(-val_map)
+            improved = val_map > best_map
+            if improved:
+                best_map = val_map
+        else:
+            improved, stop = stopper.step(val_loss)
         elapsed = time.perf_counter() - began
         durations.append(elapsed)
         allocated = torch.cuda.max_memory_allocated(device)/2**30
@@ -303,21 +338,28 @@ def main(argv=None):
         eta = 0 if stop else mean(durations[-5:]) * (args.epochs - number)
         rows.append([number, rate, train_loss, val_loss, elapsed, allocated,
                      reserved, sum(durations), eta, train_seg, train_det, val_seg, val_det])
+        if fresh_baseline:
+            rows[-1].append(val_map)
         state = {"protocol": meta, "epoch": number, "best_val": stopper.best,
                  "bad_epochs": stopper.bad_epochs, "model": model.state_dict(),
                  "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
                  "scaler": scaler.state_dict(), "history": rows}
+        if fresh_baseline:
+            state["best_map"] = best_map
         if improved:
             atomic_checkpoint(state, best)
         atomic_checkpoint(state, last)
         publish_history()
+        selection = (f"val mAP50-95={val_map:.4f} | best mAP={best_map:.4f}"
+                     if fresh_baseline else f"best={stopper.best:.4f}")
         print(f"Epoch {number:03d}/{args.epochs} | train={train_loss:.4f} | val={val_loss:.4f} | "
-              f"seg={train_seg:.3f}/{val_seg:.3f} det={train_det:.3f}/{val_det:.3f} | best={stopper.best:.4f} | lr={rate:.2e} | GPU {allocated:.2f}/{reserved:.2f} GiB "
+              f"seg={train_seg:.3f}/{val_seg:.3f} det={train_det:.3f}/{val_det:.3f} | {selection} | lr={rate:.2e} | GPU {allocated:.2f}/{reserved:.2f} GiB "
               f"(alloc/res) | train+val {elapsed:.1f}s | ETA(max) {eta/3600:.2f}h | "
               f"{'NEW BEST' if improved else f'stale {stopper.bad_epochs}/{stopper.patience}'}",
               flush=True)
         if stop:
-            print("Validation-loss early stopping", flush=True)
+            print("Validation signal mAP early stopping" if fresh_baseline
+                  else "Validation-loss early stopping", flush=True)
             break
     if args.skip_eval:
         print(f"Training complete: {best}", flush=True)
@@ -325,6 +367,11 @@ def main(argv=None):
     checkpoint = torch.load(best, map_location="cpu", weights_only=True)
     verify_protocol(checkpoint["protocol"], meta)
     model.load_state_dict(checkpoint["model"], strict=True)
+    if fresh_baseline:
+        report = evaluate_splits(model, splits, meta, checkpoint, args, device, folder)
+        write_json(metrics, report)
+        print(f"Saved {metrics}", flush=True)
+        return
     result, nucleus_result = evaluate(model, splits["test"], args, device)
     report = {"model": meta["model"], "split": manifest["split"], "seed": 42,
               "eval_split": "test", "evaluation_images": len(splits["test"]),
