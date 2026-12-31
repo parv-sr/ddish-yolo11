@@ -30,9 +30,41 @@ def update_signal(acc, pred, scores, labels, gt, gt_labels):
 
 @torch.inference_mode()
 def validation_map(model, records, device):
+    """Preserve the Experiment 16 selection metric."""
+    return _validation_signals(model, records, device, centre=False)[0]
+
+
+def validation_signal_metrics(model, records, device):
+    """Compute mAP and class-aware macro AP@3px from the same forward/NMS pass."""
+    return _validation_signals(model, records, device, centre=True)
+
+
+class Centre3AP:
+    def __init__(self):
+        self.buckets = [[[], [], 0] for _ in CLASS_NAMES]
+
+    def update(self, pred, scores, labels, gt, gt_labels):
+        _, dist = geometry(pred, gt)
+        for ci, bucket in enumerate(self.buckets):
+            pi = np.flatnonzero(labels == ci)
+            gi = np.flatnonzero(gt_labels == ci)
+            bucket[0].append(scores[pi])
+            bucket[1].append(match(dist[np.ix_(pi, gi)], 3., True))
+            bucket[2] += len(gi)
+
+    def summarize(self):
+        ap = [summarize(*b)["ap"] for b in self.buckets if b[2]]
+        if not ap or not np.isfinite(ap).all():
+            raise RuntimeError("Validation signal AP@3px is not finite")
+        return float(np.mean(ap))
+
+
+@torch.inference_mode()
+def _validation_signals(model, records, device, *, centre):
     """Evaluate only the signal head on unaugmented validation images."""
     model.eval()
     acc = APAccumulator(CLASS_NAMES, fixed_conf=.25)
+    centre_acc = Centre3AP() if centre else None
     for record in records:
         with Image.open(record["path"]) as image:
             x = torch.from_numpy(np.array(image.convert("RGB"), copy=True))
@@ -44,11 +76,14 @@ def validation_map(model, records, device):
         pred, scores, labels = arrays(rows[:, :4].cpu().numpy(),
                                       rows[:, 4].cpu().numpy(),
                                       rows[:, 5].long().cpu().numpy())
-        update_signal(acc, pred, scores, labels, *truth(record))
+        gt, gt_labels = truth(record)
+        update_signal(acc, pred, scores, labels, gt, gt_labels)
+        if centre_acc is not None:
+            centre_acc.update(pred, scores, labels, gt, gt_labels)
     score = acc.summarize()["macro"]["map50_95"]
     if score is None or not np.isfinite(score):
         raise RuntimeError("Validation signal mAP50-95 is not finite")
-    return float(score)
+    return float(score), centre_acc.summarize() if centre_acc is not None else None
 
 
 class CentreAndIoUMetrics:
@@ -98,6 +133,10 @@ def evaluate_splits(model, splits, protocol, checkpoint, args, device, folder):
         "nms": "class-aware", "nms_iou": .7,
         "classes": list(CLASS_NAMES), "splits": {},
     }
+    if "best_ap3" in checkpoint:
+        report.pop("best_validation_map50_95")
+        report["best_validation_ap3"] = checkpoint["best_ap3"]
+        report["validation_map50_95_at_selected_epoch"] = checkpoint["best_map"]
     gallery = folder / "overlays"
     gallery.mkdir(exist_ok=True)
     indices = random.Random(42).sample(range(len(splits["test"])), 5)

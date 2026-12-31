@@ -27,7 +27,7 @@ def parse_args(argv=None, *, fresh_baseline=False, pathologist_only=False):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset-root", type=Path, required=True)
     p.add_argument("--reference-manifest", type=Path)
-    default_root = ("runs/experiment_18_pathologist_baseline" if pathologist_only
+    default_root = ("runs/experiment_18_pathologist_ap3" if pathologist_only
                     else "runs/yolo11l_p3_attention_sng_to_hbch" if fresh_baseline
                     else "runs/experiment_14_full_patches")
     p.add_argument("--run-root", type=Path, default=Path(default_root))
@@ -94,7 +94,9 @@ def protocol(args, manifest):
                       checkpoint_selection="max_validation_signal_map50_95",
                       early_stopping="validation_signal_map50_95_min_delta")
     if getattr(args, "pathologist_only", False):
-        result["schema"] = "ddish_yolo11l_p3_pathologist_map_baseline_v1"
+        result.update(schema="ddish_yolo11l_p3_pathologist_ap3_baseline_v2",
+                      checkpoint_selection="max_validation_signal_ap3",
+                      early_stopping="validation_signal_ap3_min_delta")
     return result
 
 
@@ -178,7 +180,7 @@ def write_json(path, data):
 def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
     args = parse_args(argv, fresh_baseline=fresh_baseline, pathologist_only=pathologist_only)
     if fresh_baseline:
-        from experiments.experiment_16_p3_baseline.report import validation_map, evaluate_splits
+        from experiments.experiment_16_p3_baseline.report import validation_map, validation_signal_metrics, evaluate_splits
     splits, manifest = load_partition(args.dataset_root, args.reference_manifest,
                                       pathologist_only=pathologist_only)
     print_audit(manifest)
@@ -255,8 +257,12 @@ def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
         val = epoch(model, criterion, islice(val_loader, 1), device, args)
         if fresh_baseline:
             smoke_record = next(r for r in splits["valid"] if r["annotations"])
-            smoke_map = validation_map(model, [smoke_record], device)
-            print(f"Signal mAP evaluation smoke passed: {smoke_map:.4f}", flush=True)
+            if pathologist_only:
+                smoke_map, smoke_ap3 = validation_signal_metrics(model, [smoke_record], device)
+                print(f"Signal AP evaluation smoke passed: mAP={smoke_map:.4f} AP@3px={smoke_ap3:.4f}", flush=True)
+            else:
+                smoke_map = validation_map(model, [smoke_record], device)
+                print(f"Signal mAP evaluation smoke passed: {smoke_map:.4f}", flush=True)
         print(f"Smoke passed | batch={args.batch_size} | loss={loss[0]:.4f} | val={val[0]:.4f} | "
               f"peak allocated={torch.cuda.max_memory_allocated(device)/2**30:.2f} GiB | "
               f"reserved={torch.cuda.max_memory_reserved(device)/2**30:.2f} GiB")
@@ -286,12 +292,15 @@ def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
     start = 1
     durations = []
     best_map = -math.inf
+    best_ap3 = -math.inf
     history = folder / "history.csv"
     columns = ["epoch", "lr", "train_joint_loss", "val_joint_loss", "seconds",
                "peak_allocated_gib", "peak_reserved_gib", "elapsed_seconds", "eta_seconds",
                "train_seg_loss", "train_det_loss", "val_seg_loss", "val_det_loss"]
     if fresh_baseline:
         columns.append("val_signal_map50_95")
+    if pathologist_only:
+        columns.append("val_signal_ap3")
     if args.resume:
         checkpoint = torch.load(last, map_location="cpu", weights_only=True)
         verify_protocol(checkpoint["protocol"], meta)
@@ -303,6 +312,8 @@ def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
         stopper.best, stopper.bad_epochs = checkpoint["best_val"], checkpoint["bad_epochs"]
         if fresh_baseline:
             best_map = checkpoint["best_map"]
+        if pathologist_only:
+            best_ap3 = checkpoint["best_ap3"]
         # Checkpoint history is authoritative if interrupted during CSV publication.
         rows = checkpoint["history"]
         if [r[0] for r in rows] != list(range(1, start)):
@@ -330,7 +341,14 @@ def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
         train_loss, train_seg, train_det = epoch(model, criterion, train_loader, device, args, optimizer, scaler)
         val_loss, val_seg, val_det = epoch(model, criterion, val_loader, device, args)
         scheduler.step()
-        if fresh_baseline:
+        if pathologist_only:
+            val_map, val_ap3 = validation_signal_metrics(model, splits["valid"], device)
+            _, stop = stopper.step(-val_ap3)
+            improved = val_ap3 > best_ap3
+            if improved:
+                best_ap3 = val_ap3
+                best_map = val_map  # mAP at the AP@3px-selected epoch, not maximum mAP
+        elif fresh_baseline:
             val_map = validation_map(model, splits["valid"], device)
             # Save the exact highest AP checkpoint; min_delta governs patience only.
             _, stop = stopper.step(-val_map)
@@ -348,25 +366,33 @@ def main(argv=None, *, fresh_baseline=False, pathologist_only=False):
                      reserved, sum(durations), eta, train_seg, train_det, val_seg, val_det])
         if fresh_baseline:
             rows[-1].append(val_map)
+        if pathologist_only:
+            rows[-1].append(val_ap3)
         state = {"protocol": meta, "epoch": number, "best_val": stopper.best,
                  "bad_epochs": stopper.bad_epochs, "model": model.state_dict(),
                  "optimizer": optimizer.state_dict(), "scheduler": scheduler.state_dict(),
                  "scaler": scaler.state_dict(), "history": rows}
         if fresh_baseline:
             state["best_map"] = best_map
+        if pathologist_only:
+            state["best_ap3"] = best_ap3
         if improved:
             atomic_checkpoint(state, best)
         atomic_checkpoint(state, last)
         publish_history()
-        selection = (f"val mAP50-95={val_map:.4f} | best mAP={best_map:.4f}"
-                     if fresh_baseline else f"best={stopper.best:.4f}")
+        if pathologist_only:
+            selection = f"val AP@3px={val_ap3:.4f} | best AP@3px={best_ap3:.4f} | val mAP50-95={val_map:.4f}"
+        else:
+            selection = (f"val mAP50-95={val_map:.4f} | best mAP={best_map:.4f}"
+                         if fresh_baseline else f"best={stopper.best:.4f}")
         print(f"Epoch {number:03d}/{args.epochs} | train={train_loss:.4f} | val={val_loss:.4f} | "
               f"seg={train_seg:.3f}/{val_seg:.3f} det={train_det:.3f}/{val_det:.3f} | {selection} | lr={rate:.2e} | GPU {allocated:.2f}/{reserved:.2f} GiB "
               f"(alloc/res) | train+val {elapsed:.1f}s | ETA(max) {eta/3600:.2f}h | "
               f"{'NEW BEST' if improved else f'stale {stopper.bad_epochs}/{stopper.patience}'}",
               flush=True)
         if stop:
-            print("Validation signal mAP early stopping" if fresh_baseline
+            print("Validation signal AP@3px early stopping" if pathologist_only
+                  else "Validation signal mAP early stopping" if fresh_baseline
                   else "Validation-loss early stopping", flush=True)
             break
     if args.skip_eval:

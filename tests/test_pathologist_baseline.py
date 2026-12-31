@@ -4,10 +4,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
 
 from experiments.experiment_14_full_patches import data
 from experiments.experiment_14_full_patches.run import parse_args, protocol, verify_protocol
+from experiments.experiment_16_p3_baseline.report import Centre3AP, CentreAndIoUMetrics
 
 
 class PathologistBaselineTests(unittest.TestCase):
@@ -18,10 +20,22 @@ class PathologistBaselineTests(unittest.TestCase):
         self.assertNotEqual(old.run_root, new.run_root)
         self.assertNotEqual(protocol(old, {})["schema"], protocol(new, {})["schema"])
         self.assertEqual(protocol(new, {})["checkpoint_selection"],
-                         "max_validation_signal_map50_95")
+                         "max_validation_signal_ap3")
         self.assertEqual(data.PATHOLOGIST_COUNTS, {"train": 720, "valid": 242, "test": 300})
         with self.assertRaises(ValueError):
             verify_protocol(protocol(old, {}), protocol(new, {}))
+
+    def test_centre_selection_matches_report(self):
+        pred = np.array([[0., 0., 10., 10.], [18., 18., 22., 22.], [0., 0., 10., 10.]])
+        gt = np.array([[3., 3., 7., 7.], [18., 18., 22., 22.]])
+        scores = np.array([.9, .8, .7])
+        labels = np.array([0, 1, 2])
+        gt_labels = np.array([0, 1])
+        fast, full = Centre3AP(), CentreAndIoUMetrics()
+        for acc in (fast, full):
+            acc.update(pred, scores, labels, gt, gt_labels)
+        self.assertEqual(fast.summarize(), full.summarize()["centre_3px"]["macro"]["ap"])
+        self.assertEqual(fast.summarize(), 1.)
 
     def test_partition_only_reads_pathologist_subjects(self):
         with tempfile.TemporaryDirectory() as temp:
