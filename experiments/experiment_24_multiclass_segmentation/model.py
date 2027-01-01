@@ -1,4 +1,4 @@
-"""Expand only the final segmentation classifiers; retain mask prototypes and detector."""
+"""Fresh official YOLO11l initialization with seven segmentation classes."""
 import math
 
 import torch
@@ -18,16 +18,15 @@ def expand_mask_head(head):
         with torch.no_grad():
             nn.init.normal_(new.weight, mean=0., std=.01)
             new.bias.fill_(math.log(5./7./(256/stride)**2))
-            new.weight[0].copy_(old.weight[0])
-            new.bias[0].copy_(old.bias[0])
         branch[-1] = new
     head.nc = 7
     head.no = head.reg_max*4 + head.nc
     return head
 
 
-def build_model(source_state):
+def build_model():
+    # Same official pretrained initialization as the Experiment 18 baseline.
+    # No previous D-DISH checkpoint is loaded.
     model = build_baseline()
-    model.load_state_dict(source_state, strict=True)
     expand_mask_head(model.nucleus_head)
     return model

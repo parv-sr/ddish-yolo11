@@ -11,16 +11,22 @@ from src.losses import prepare_targets
 
 
 class MulticlassTests(unittest.TestCase):
-    def test_expansion_preserves_valid_row(self):
+    def test_expansion_initializes_all_seven_rows(self):
         head = SimpleNamespace(nc=1,nl=3,reg_max=16,stride=torch.tensor([8.,16.,32.]),
                                cv3=nn.ModuleList(nn.Sequential(nn.Conv2d(4,1,1)) for _ in range(3)))
-        old = [b[-1].weight.detach().clone() for b in head.cv3]
+        with torch.no_grad():
+            for branch in head.cv3:
+                branch[-1].weight.fill_(42.)
+                branch[-1].bias.fill_(42.)
         expand_mask_head(head)
         self.assertEqual(head.nc,7)
         self.assertEqual(head.no,71)
-        for b,w in zip(head.cv3,old):
+        for b,stride in zip(head.cv3,head.stride):
             self.assertEqual(b[-1].out_channels,7)
-            torch.testing.assert_close(b[-1].weight[:1],w)
+            self.assertTrue(torch.isfinite(b[-1].weight).all())
+            self.assertFalse((b[-1].weight == 42.).any())
+            expected = np.log(5./7./(256/float(stride))**2)
+            torch.testing.assert_close(b[-1].bias,torch.full((7,),expected,dtype=b[-1].bias.dtype))
 
     def test_mask_labels_and_legacy_default(self):
         target = {"nucleus_boxes":torch.zeros(2,4),"nucleus_masks":torch.zeros(2,4,4),"nucleus_classes":torch.tensor([0,6])}

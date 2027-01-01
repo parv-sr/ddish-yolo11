@@ -10,7 +10,6 @@ import torch
 
 from experiments.experiment_14_full_patches.run import epoch, write_json
 from experiments.fivefold.run import seed_all, atomic_checkpoint
-from experiments.experiment_17_agnostic_nms.run import digest
 from src.losses import DDishLoss
 from src.early_stopping import EarlyStopping
 from .data import prepare, loader, MASK_CLASSES
@@ -21,7 +20,6 @@ from .evaluation import validation, evaluate, MASK_CONF, SIGNAL_CONF
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dataset-root",type=Path,required=True)
-    p.add_argument("--weights",type=Path,default=Path("runs/experiment_18_pathologist_ap3/best.pt"))
     p.add_argument("--run-root",type=Path,default=Path("runs/experiment_24_multiclass_segmentation"))
     p.add_argument("--reference-manifest",type=Path)
     p.add_argument("--batch-size",type=int,default=16)
@@ -72,15 +70,10 @@ def main(argv=None):
         torch.backends.cudnn.allow_tf32 = True
     seed_all(42)
     splits,manifest,audit = prepare(args.dataset_root,args.reference_manifest)
-    ckpt = torch.load(args.weights,map_location="cpu",weights_only=True)
-    if (ckpt["protocol"].get("schema")!="ddish_yolo11l_p3_pathologist_ap3_baseline_v2"
-        or ckpt["protocol"]["manifest"]!=manifest
-        or not math.isclose(ckpt["history"][-1][-1],ckpt["best_ap3"],rel_tol=0,abs_tol=1e-12)):
-        raise ValueError("Expected Experiment 18 AP3 best.pt and identical source data")
-    meta = {"schema":"ddish_yolo11l_multiclass_segmentation_v1","experiment":24,
+    meta = {"schema":"ddish_yolo11l_multiclass_segmentation_v2","experiment":24,
             "manifest":manifest,"dataset_audit":audit,"mask_classes":list(MASK_CLASSES),
-            "init_source":"Experiment 18 AP3 best.pt; preserve existing classifier row and initialize six new rows",
-            "init_epoch":ckpt["epoch"],"init_sha256":digest(args.weights),
+            "init_source":"official_yolo11l_seg_and_detect_pretrained",
+            "mask_classifier_init":"all seven rows freshly initialized; no previous D-DISH checkpoint",
             "checkpoint_selection":"maximum validation predicted_combined corrected GT AP@3px",
             "signal_training_gt":"original signal boxes including excluded nuclei; incomplete visual annotations",
             "evaluation_gt":"clinical_exclusion_filtered_signal_gt_v1 (Experiment 23)",
@@ -89,8 +82,8 @@ def main(argv=None):
             "nms_iou":.7,"minimum_ap_conf":.001,"max_det":300,
             "training":{k:getattr(args,k) for k in ("batch_size","workers","epochs","patience","min_delta","lr","precision",
                        "fused_adamw","cudnn_benchmark","tf32","channels_last")}}
-    model = build_model(ckpt["model"]).to(device)
-    del ckpt
+    model = build_model().to(device)
+    print("Fresh fine-tuning from official YOLO11l pretrained weights", flush=True)
     if args.channels_last:
         model.to(memory_format=torch.channels_last)
     criterion = DDishLoss(model)
@@ -182,7 +175,7 @@ def main(argv=None):
         "minimum_two_signals":"Unique valid nucleus, not excluded, >=2 predicted objects at confidence .25 regardless of colour; Fusion is one object. AP conditional on fixed mask/support confidence.",
         "mask_conflict":"Any predicted exclusion mask at confidence >=.25 overrides valid mask membership.",
         "oracle":"Human region masks only; same trained detector; not deployable.",
-        "caveat":"Warm-started joint fine-tuning, not a fresh architecture-only comparison. No clinical counting validation, cluster estimation, or doublet merging. Test exploratory.",
+        "caveat":"Fresh joint fine-tuning from official pretrained weights; checkpoint selection and evaluation targets differ from Experiment 18. No clinical counting validation, cluster estimation, or doublet merging. Test exploratory.",
         "splits":results})
     print(f"Saved {metrics}",flush=True)
 
