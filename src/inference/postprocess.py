@@ -41,6 +41,7 @@ def decode_batch(
     nms_iou: float = 0.7,
     max_det: int = 300,
     signal_nc: int = 3,
+    nucleus_nc: int = 1,
 ) -> list[PatchPredictions]:
     """
     Decode evaluation-mode model outputs.
@@ -80,7 +81,7 @@ def decode_batch(
         seg_decoded,
         conf_thres=conf,
         iou_thres=nms_iou,
-        nc=1,
+        nc=nucleus_nc,
         max_det=max_det,
         agnostic=False,
         max_time_img=EVAL_NMS_MAX_TIME_IMG,
