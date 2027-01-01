@@ -45,11 +45,17 @@ def prepare_targets(targets, task, device):
 
         if task == "nuclei":
             current_boxes = target["nucleus_boxes"].to(device)
-            current_classes = torch.zeros(
-                (len(current_boxes), 1),
-                dtype=torch.float32,
-                device=device,
-            )
+            if "nucleus_classes" in target:
+                current_classes = target["nucleus_classes"].to(
+                    device=device, dtype=torch.float32).reshape(-1, 1)
+                if len(current_classes) != len(current_boxes):
+                    raise ValueError("Nucleus classes and boxes differ in length")
+            else:
+                current_classes = torch.zeros(
+                    (len(current_boxes), 1),
+                    dtype=torch.float32,
+                    device=device,
+                )
 
             current_masks = target["nucleus_masks"].to(
                 device=device,
