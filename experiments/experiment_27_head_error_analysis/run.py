@@ -190,7 +190,14 @@ def main(argv=None):
         model = modelmod.build_model()
         model.load_state_dict(ckpt["model"],strict=True)
         del ckpt
-        model.to(device).eval()
+        training = meta["training"]
+        torch.backends.cudnn.benchmark = training["cudnn_benchmark"]
+        torch.set_float32_matmul_precision("high" if training["tf32"] else "highest")
+        torch.backends.cudnn.allow_tf32 = training["tf32"]
+        model.to(device)
+        if training["channels_last"]:
+            model.to(memory_format=torch.channels_last)
+        model.eval()
         gallery = args.run_root/"overlays"/f"exp{exp}"
         gallery.mkdir(parents=True,exist_ok=True)
         print(f"Frozen Exp{exp}, epoch {info['best_epoch']}",flush=True)
